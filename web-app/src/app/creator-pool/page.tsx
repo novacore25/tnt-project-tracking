@@ -4,14 +4,17 @@ import { useDatabaseStore } from "@/store/useDatabaseStore";
 import { getCreatorType } from "@/utils/computed";
 import { formatAbbreviated } from "@/utils/formatters";
 import { useRouter } from "next/navigation";
-import { Search, Loader2, Download, Users } from "lucide-react";
+import { 
+  Search, Loader2, Download, Users, Check, CheckSquare, Square, 
+  Target, Video, Radio, MapPin, Sparkles, Trash2, ArrowUpDown, 
+  SlidersHorizontal, RotateCcw, X, Filter 
+} from "lucide-react";
 import Link from "next/link";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { fetchCreatorsPaginated, fetchStaffProfiles } from "@/app/actions/creatorActions";
 import { addScrapeTargetsAction, clearScrapeTargetsAction } from "@/app/actions/creatorTargetActions";
 import { exportToCSV } from "@/utils/exportCsv";
 import { CreatorSyncModal } from "@/components/CreatorSyncModal";
-import { Check, CheckSquare, Square, Target, Video, Radio, MapPin, Sparkles, Trash2 } from "lucide-react";
 
 const PAGE_SIZE = 48;
 
@@ -29,6 +32,39 @@ export default function CreatorPoolPage() {
   const [filterAddedBy, setFilterAddedBy] = useState<string>("");
   const [filterLastUpdatedBy, setFilterLastUpdatedBy] = useState<string>("");
 
+  // Sort & Range Filter States
+  const [sortBy, setSortBy] = useState<string>("");
+  const [showRangePanel, setShowRangePanel] = useState<boolean>(false);
+
+  const [minFollowersInput, setMinFollowersInput] = useState<string>("");
+  const [maxFollowersInput, setMaxFollowersInput] = useState<string>("");
+  const [minGmvInput, setMinGmvInput] = useState<string>("");
+  const [maxGmvInput, setMaxGmvInput] = useState<string>("");
+  const [minGmvVideoInput, setMinGmvVideoInput] = useState<string>("");
+  const [maxGmvVideoInput, setMaxGmvVideoInput] = useState<string>("");
+  const [minGmvLiveInput, setMinGmvLiveInput] = useState<string>("");
+  const [maxGmvLiveInput, setMaxGmvLiveInput] = useState<string>("");
+
+  const [appliedRanges, setAppliedRanges] = useState<{
+    minFollowers: number | null;
+    maxFollowers: number | null;
+    minGmv: number | null;
+    maxGmv: number | null;
+    minGmvVideo: number | null;
+    maxGmvVideo: number | null;
+    minGmvLive: number | null;
+    maxGmvLive: number | null;
+  }>({
+    minFollowers: null,
+    maxFollowers: null,
+    minGmv: null,
+    maxGmv: null,
+    minGmvVideo: null,
+    maxGmvVideo: null,
+    minGmvLive: null,
+    maxGmvLive: null,
+  });
+
   const [staffProfiles, setStaffProfiles] = useState<{id: string, nama: string}[]>([]);
   useEffect(() => {
     fetchStaffProfiles().then(data => {
@@ -44,6 +80,87 @@ export default function CreatorPoolPage() {
     }, 500);
     return () => clearTimeout(handler);
   }, [search]);
+
+  // Helper parser for human-friendly metric input (e.g. 10jt, 500k, 1.5M, 10.000.000)
+  const parseMetricValue = useCallback((v: string): number | null => {
+    if (!v || !v.trim()) return null;
+    const clean = v.toLowerCase().replace(/rp|\s/g, '').replace(/\./g, '').replace(/,/g, '.');
+    if (clean.endsWith('jt') || clean.endsWith('mlyr') || clean.endsWith('rb') || clean.endsWith('k') || clean.endsWith('m') || clean.endsWith('b')) {
+      let multiplier = 1;
+      let numStr = clean;
+      if (clean.endsWith('mlyr') || clean.endsWith('b')) {
+        multiplier = 1_000_000_000;
+        numStr = clean.replace(/mlyr|b/, '');
+      } else if (clean.endsWith('jt') || clean.endsWith('m')) {
+        multiplier = 1_000_000;
+        numStr = clean.replace(/jt|m/, '');
+      } else if (clean.endsWith('rb') || clean.endsWith('k')) {
+        multiplier = 1_000;
+        numStr = clean.replace(/rb|k/, '');
+      }
+      const num = parseFloat(numStr);
+      return isNaN(num) ? null : Math.round(num * multiplier);
+    }
+    const num = parseFloat(clean);
+    return isNaN(num) ? null : num;
+  }, []);
+
+  const handleApplyRangesNow = useCallback(() => {
+    setAppliedRanges({
+      minFollowers: parseMetricValue(minFollowersInput),
+      maxFollowers: parseMetricValue(maxFollowersInput),
+      minGmv: parseMetricValue(minGmvInput),
+      maxGmv: parseMetricValue(maxGmvInput),
+      minGmvVideo: parseMetricValue(minGmvVideoInput),
+      maxGmvVideo: parseMetricValue(maxGmvVideoInput),
+      minGmvLive: parseMetricValue(minGmvLiveInput),
+      maxGmvLive: parseMetricValue(maxGmvLiveInput),
+    });
+  }, [
+    minFollowersInput, maxFollowersInput,
+    minGmvInput, maxGmvInput,
+    minGmvVideoInput, maxGmvVideoInput,
+    minGmvLiveInput, maxGmvLiveInput,
+    parseMetricValue
+  ]);
+
+  // Debounced auto-apply when typing numbers in range inputs
+  useEffect(() => {
+    const handler = setTimeout(() => {
+      handleApplyRangesNow();
+    }, 700);
+    return () => clearTimeout(handler);
+  }, [handleApplyRangesNow]);
+
+  const activeRangeCount = useMemo(() => {
+    let count = 0;
+    if (appliedRanges.minFollowers !== null || appliedRanges.maxFollowers !== null) count++;
+    if (appliedRanges.minGmv !== null || appliedRanges.maxGmv !== null) count++;
+    if (appliedRanges.minGmvVideo !== null || appliedRanges.maxGmvVideo !== null) count++;
+    if (appliedRanges.minGmvLive !== null || appliedRanges.maxGmvLive !== null) count++;
+    return count;
+  }, [appliedRanges]);
+
+  const resetAllRanges = useCallback(() => {
+    setMinFollowersInput("");
+    setMaxFollowersInput("");
+    setMinGmvInput("");
+    setMaxGmvInput("");
+    setMinGmvVideoInput("");
+    setMaxGmvVideoInput("");
+    setMinGmvLiveInput("");
+    setMaxGmvLiveInput("");
+    setAppliedRanges({
+      minFollowers: null,
+      maxFollowers: null,
+      minGmv: null,
+      maxGmv: null,
+      minGmvVideo: null,
+      maxGmvVideo: null,
+      minGmvLive: null,
+      maxGmvLive: null,
+    });
+  }, []);
 
   // Server-Side Data State
   const [data, setData] = useState<any[]>([]);
@@ -126,6 +243,15 @@ export default function CreatorPoolPage() {
         filterLevel,
         filterAddedBy,
         filterLastUpdatedBy,
+        sortBy,
+        minFollowers: appliedRanges.minFollowers,
+        maxFollowers: appliedRanges.maxFollowers,
+        minGmv: appliedRanges.minGmv,
+        maxGmv: appliedRanges.maxGmv,
+        minGmvVideo: appliedRanges.minGmvVideo,
+        maxGmvVideo: appliedRanges.maxGmvVideo,
+        minGmvLive: appliedRanges.minGmvLive,
+        maxGmvLive: appliedRanges.maxGmvLive,
       });
 
       const profiles = await fetchStaffProfiles();
@@ -153,13 +279,21 @@ export default function CreatorPoolPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [debouncedSearch, filterCampaign, filterApproval, filterNiche, filterTier, filterLevel, filterAddedBy, filterLastUpdatedBy, filterType]);
+  }, [
+    debouncedSearch, filterCampaign, filterApproval, filterNiche, 
+    filterTier, filterLevel, filterAddedBy, filterLastUpdatedBy, 
+    filterType, sortBy, appliedRanges
+  ]);
 
   // Trigger fetch when filters change
   useEffect(() => {
     setPage(0);
     fetchCreators(0, true);
-  }, [debouncedSearch, filterType, filterNiche, filterCampaign, filterApproval, filterTier, filterLevel, filterAddedBy, filterLastUpdatedBy, fetchCreators]);
+  }, [
+    debouncedSearch, filterType, filterNiche, filterCampaign, 
+    filterApproval, filterTier, filterLevel, filterAddedBy, 
+    filterLastUpdatedBy, sortBy, appliedRanges, fetchCreators
+  ]);
 
   const handleLoadMore = () => {
     const nextPage = page + 1;
@@ -177,17 +311,25 @@ export default function CreatorPoolPage() {
       });
       const snapshot = sortedSnaps.reduce((acc, curr) => ({
         ...acc,
-        audience_age: acc.audience_age ?? curr.audience_age,
+        followers: acc.followers ?? curr.followers,
+        tier: acc.tier ?? curr.tier,
         level: acc.level ?? curr.level,
         gmv_30d: acc.gmv_30d ?? curr.gmv_30d,
+        gmv_30d_video: acc.gmv_30d_video ?? curr.gmv_30d_video,
+        gmv_30d_live: acc.gmv_30d_live ?? curr.gmv_30d_live,
+        audience_age: acc.audience_age ?? curr.audience_age,
       }), {} as any);
       
       return {
         'Username': c.username,
         'Nama Asli': c.nama_asli || '',
-        'Audience Age': snapshot.audience_age || '',
+        'Followers': snapshot.followers || 0,
+        'Tier': snapshot.tier || '',
         'Level': snapshot.level || '',
-        'GMV 30D': snapshot.gmv_30d || 0
+        'GMV 30D Total': snapshot.gmv_30d || 0,
+        'GMV Video 30D': snapshot.gmv_30d_video || 0,
+        'GMV Live 30D': snapshot.gmv_30d_live || 0,
+        'Audience Age': snapshot.audience_age || '',
       };
     });
     exportToCSV(exportData, 'creator_pool_export');
@@ -267,11 +409,48 @@ export default function CreatorPoolPage() {
             <option value="not_approved">Not Approved</option>
           </select>
         )}
+
+        {/* Dropdown Urutkan (Sorting) */}
+        <div className="flex items-center gap-1.5 min-w-[210px] md:w-auto">
+          <ArrowUpDown className="w-4 h-4 text-slate-400 shrink-0" />
+          <select 
+            value={sortBy} 
+            onChange={e => setSortBy(e.target.value)}
+            className="select w-auto !mb-0 min-w-[200px] border-indigo-200 text-slate-800 font-medium"
+          >
+            <option value="">Urutkan: Terbaru</option>
+            <option value="gmv_desc">💰 GMV 30D: Terbesar ke Terkecil</option>
+            <option value="gmv_asc">💰 GMV 30D: Terkecil ke Terbesar</option>
+            <option value="followers_desc">👥 Followers: Terbanyak ke Tersedikit</option>
+            <option value="followers_asc">👥 Followers: Tersedikit ke Terbanyak</option>
+            <option value="gmv_video_desc">🎬 GMV Video: Terbesar ke Terkecil</option>
+            <option value="gmv_video_asc">🎬 GMV Video: Terkecil ke Terbesar</option>
+            <option value="gmv_live_desc">📡 GMV Live: Terbesar ke Terkecil</option>
+            <option value="gmv_live_asc">📡 GMV Live: Terkecil ke Terbesar</option>
+          </select>
+        </div>
       </div>
 
       <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
-        <div className="flex items-center gap-2 mb-2">
+        <div className="flex items-center justify-between gap-2 mb-2">
           <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Multi-dimensional Filter</span>
+          <button
+            type="button"
+            onClick={() => setShowRangePanel(prev => !prev)}
+            className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold border transition shadow-2xs cursor-pointer ${
+              showRangePanel || activeRangeCount > 0
+                ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
+                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>Filter Range (GMV & Followers)</span>
+            {activeRangeCount > 0 && (
+              <span className="px-1.5 py-0.2 bg-indigo-600 text-white rounded-full text-[10px] font-bold">
+                {activeRangeCount}
+              </span>
+            )}
+          </button>
         </div>
         <div className="flex flex-wrap gap-3">
           <select value={filterTier} onChange={(e) => setFilterTier(e.target.value)} className="select !mb-0 min-w-[120px] md:w-auto flex-1 text-sm py-1.5">
@@ -303,6 +482,348 @@ export default function CreatorPoolPage() {
           </select>
         </div>
       </div>
+
+      {/* Panel Filter Range Metrik (Collapsible / Expandable) */}
+      {showRangePanel && (
+        <div className="bg-white p-4 rounded-xl border border-indigo-200 shadow-md space-y-3 animate-fade-in">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+            <div className="flex items-center gap-2">
+              <SlidersHorizontal className="w-4 h-4 text-indigo-600" />
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                Filter Range Metrik Performa (Min & Max)
+              </h4>
+              <span className="text-[11px] text-slate-400 font-normal">
+                (Ketik bebas cth: <code className="text-indigo-600 font-bold">10jt</code>, <code className="text-indigo-600 font-bold">500k</code>, atau klik chip cepat)
+              </span>
+            </div>
+            {activeRangeCount > 0 && (
+              <button 
+                type="button" 
+                onClick={resetAllRanges}
+                className="text-xs text-rose-600 hover:text-rose-800 font-semibold flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Reset Range</span>
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {/* Filter 1: Followers */}
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 flex flex-col justify-between">
+              <div>
+                <div className="text-xs font-bold text-slate-700 mb-1 flex items-center gap-1">
+                  <span>👥 Followers</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 mb-2">
+                  <input 
+                    type="text" 
+                    placeholder="Min (cth: 10k)"
+                    value={minFollowersInput}
+                    onChange={e => setMinFollowersInput(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && handleApplyRangesNow()}
+                    className="input !text-xs !py-1 !px-2 !mb-0 w-full"
+                  />
+                  <input 
+                    type="text" 
+                    placeholder="Max (cth: 1m)"
+                    value={maxFollowersInput}
+                    onChange={e => setMaxFollowersInput(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && handleApplyRangesNow()}
+                    className="input !text-xs !py-1 !px-2 !mb-0 w-full"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {[
+                  { label: '> 10K', val: '10000' },
+                  { label: '> 50K', val: '50000' },
+                  { label: '> 100K', val: '100000' },
+                  { label: '> 500K', val: '500000' },
+                ].map(chip => (
+                  <button 
+                    key={chip.label}
+                    type="button"
+                    onClick={() => { setMinFollowersInput(chip.val); }}
+                    className="px-1.5 py-0.5 text-[10px] font-semibold bg-white hover:bg-slate-200 border border-slate-200 rounded text-slate-700 transition cursor-pointer"
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Filter 2: GMV 30D (Total) */}
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 flex flex-col justify-between">
+              <div>
+                <div className="text-xs font-bold text-emerald-800 mb-1 flex items-center gap-1">
+                  <span>💰 GMV 30D (Total)</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 mb-2">
+                  <input 
+                    type="text" 
+                    placeholder="Min (cth: 1jt)"
+                    value={minGmvInput}
+                    onChange={e => setMinGmvInput(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && handleApplyRangesNow()}
+                    className="input !text-xs !py-1 !px-2 !mb-0 w-full"
+                  />
+                  <input 
+                    type="text" 
+                    placeholder="Max (cth: 50jt)"
+                    value={maxGmvInput}
+                    onChange={e => setMaxGmvInput(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && handleApplyRangesNow()}
+                    className="input !text-xs !py-1 !px-2 !mb-0 w-full"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {[
+                  { label: '> 1 Jt', val: '1000000' },
+                  { label: '> 10 Jt', val: '10000000' },
+                  { label: '> 50 Jt', val: '50000000' },
+                  { label: '> 100 Jt', val: '100000000' },
+                ].map(chip => (
+                  <button 
+                    key={chip.label}
+                    type="button"
+                    onClick={() => { setMinGmvInput(chip.val); }}
+                    className="px-1.5 py-0.5 text-[10px] font-semibold bg-white hover:bg-emerald-100 border border-emerald-200 rounded text-emerald-800 transition cursor-pointer"
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Filter 3: GMV Video (30D) */}
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 flex flex-col justify-between">
+              <div>
+                <div className="text-xs font-bold text-blue-800 mb-1 flex items-center gap-1">
+                  <span>🎬 GMV Video (30D)</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 mb-2">
+                  <input 
+                    type="text" 
+                    placeholder="Min (cth: 500k)"
+                    value={minGmvVideoInput}
+                    onChange={e => setMinGmvVideoInput(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && handleApplyRangesNow()}
+                    className="input !text-xs !py-1 !px-2 !mb-0 w-full"
+                  />
+                  <input 
+                    type="text" 
+                    placeholder="Max (cth: 20jt)"
+                    value={maxGmvVideoInput}
+                    onChange={e => setMaxGmvVideoInput(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && handleApplyRangesNow()}
+                    className="input !text-xs !py-1 !px-2 !mb-0 w-full"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {[
+                  { label: '> 500 Rb', val: '500000' },
+                  { label: '> 2 Jt', val: '2000000' },
+                  { label: '> 10 Jt', val: '10000000' },
+                  { label: '> 50 Jt', val: '50000000' },
+                ].map(chip => (
+                  <button 
+                    key={chip.label}
+                    type="button"
+                    onClick={() => { setMinGmvVideoInput(chip.val); }}
+                    className="px-1.5 py-0.5 text-[10px] font-semibold bg-white hover:bg-blue-100 border border-blue-200 rounded text-blue-800 transition cursor-pointer"
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Filter 4: GMV LIVE (30D) */}
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 flex flex-col justify-between">
+              <div>
+                <div className="text-xs font-bold text-rose-800 mb-1 flex items-center gap-1">
+                  <span>📡 GMV LIVE (30D)</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 mb-2">
+                  <input 
+                    type="text" 
+                    placeholder="Min (cth: 500k)"
+                    value={minGmvLiveInput}
+                    onChange={e => setMinGmvLiveInput(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && handleApplyRangesNow()}
+                    className="input !text-xs !py-1 !px-2 !mb-0 w-full"
+                  />
+                  <input 
+                    type="text" 
+                    placeholder="Max (cth: 20jt)"
+                    value={maxGmvLiveInput}
+                    onChange={e => setMaxGmvLiveInput(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && handleApplyRangesNow()}
+                    className="input !text-xs !py-1 !px-2 !mb-0 w-full"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {[
+                  { label: '> 500 Rb', val: '500000' },
+                  { label: '> 2 Jt', val: '2000000' },
+                  { label: '> 10 Jt', val: '10000000' },
+                  { label: '> 50 Jt', val: '50000000' },
+                ].map(chip => (
+                  <button 
+                    key={chip.label}
+                    type="button"
+                    onClick={() => { setMinGmvLiveInput(chip.val); }}
+                    className="px-1.5 py-0.5 text-[10px] font-semibold bg-white hover:bg-rose-100 border border-rose-200 rounded text-rose-800 transition cursor-pointer"
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between pt-2 border-t border-slate-100 flex-wrap gap-2">
+            <span className="text-[11px] text-slate-400">
+              💡 Nilai otomatis diterapkan sesaat setelah mengetik, atau tekan <kbd className="px-1 bg-slate-100 border rounded font-mono text-[10px]">Enter</kbd> / klik tombol di samping.
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={resetAllRanges}
+                className="btn btn-outline !py-1 !px-3 !text-xs text-slate-600 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" /> Reset
+              </button>
+              <button
+                type="button"
+                onClick={handleApplyRangesNow}
+                className="btn btn-primary !py-1 !px-4 !text-xs cursor-pointer flex items-center gap-1.5"
+              >
+                <Check className="w-3.5 h-3.5" /> Terapkan Filter
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Active Filter Badges Bar */}
+      {(sortBy || activeRangeCount > 0) && (
+        <div className="flex items-center gap-2 flex-wrap text-xs bg-slate-50 border border-slate-200 rounded-xl p-2.5 px-3">
+          <span className="text-slate-500 font-semibold flex items-center gap-1">
+            <Filter className="w-3.5 h-3.5 text-indigo-600" /> Filter Aktif:
+          </span>
+
+          {sortBy && (
+            <span className="inline-flex items-center gap-1.5 bg-indigo-50 text-indigo-700 border border-indigo-200 px-2.5 py-1 rounded-lg font-medium shadow-2xs">
+              <span>Urutan: {
+                sortBy === 'gmv_desc' ? 'GMV Terbesar' :
+                sortBy === 'gmv_asc' ? 'GMV Terkecil' :
+                sortBy === 'followers_desc' ? 'Followers Terbanyak' :
+                sortBy === 'followers_asc' ? 'Followers Tersedikit' :
+                sortBy === 'gmv_video_desc' ? 'GMV Video Terbesar' :
+                sortBy === 'gmv_video_asc' ? 'GMV Video Terkecil' :
+                sortBy === 'gmv_live_desc' ? 'GMV Live Terbesar' :
+                'GMV Live Terkecil'
+              }</span>
+              <button 
+                type="button" 
+                onClick={() => setSortBy("")} 
+                className="hover:text-indigo-900 cursor-pointer p-0.5 rounded hover:bg-indigo-100"
+                title="Hapus filter urutan"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </span>
+          )}
+
+          {(appliedRanges.minFollowers !== null || appliedRanges.maxFollowers !== null) && (
+            <span className="inline-flex items-center gap-1.5 bg-blue-50 text-blue-700 border border-blue-200 px-2.5 py-1 rounded-lg font-medium shadow-2xs">
+              <span>Followers: {appliedRanges.minFollowers ? `≥ ${formatAbbreviated(appliedRanges.minFollowers, false)}` : ''} {appliedRanges.maxFollowers ? `≤ ${formatAbbreviated(appliedRanges.maxFollowers, false)}` : ''}</span>
+              <button 
+                type="button" 
+                onClick={() => { 
+                  setMinFollowersInput(""); 
+                  setMaxFollowersInput(""); 
+                  setAppliedRanges(prev => ({ ...prev, minFollowers: null, maxFollowers: null })); 
+                }} 
+                className="hover:text-blue-900 cursor-pointer p-0.5 rounded hover:bg-blue-100"
+                title="Hapus filter followers"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </span>
+          )}
+
+          {(appliedRanges.minGmv !== null || appliedRanges.maxGmv !== null) && (
+            <span className="inline-flex items-center gap-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-lg font-medium shadow-2xs">
+              <span>GMV: {appliedRanges.minGmv ? `≥ ${formatAbbreviated(appliedRanges.minGmv, true)}` : ''} {appliedRanges.maxGmv ? `≤ ${formatAbbreviated(appliedRanges.maxGmv, true)}` : ''}</span>
+              <button 
+                type="button" 
+                onClick={() => { 
+                  setMinGmvInput(""); 
+                  setMaxGmvInput(""); 
+                  setAppliedRanges(prev => ({ ...prev, minGmv: null, maxGmv: null })); 
+                }} 
+                className="hover:text-emerald-900 cursor-pointer p-0.5 rounded hover:bg-emerald-100"
+                title="Hapus filter GMV"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </span>
+          )}
+
+          {(appliedRanges.minGmvVideo !== null || appliedRanges.maxGmvVideo !== null) && (
+            <span className="inline-flex items-center gap-1.5 bg-cyan-50 text-cyan-700 border border-cyan-200 px-2.5 py-1 rounded-lg font-medium shadow-2xs">
+              <span>GMV Video: {appliedRanges.minGmvVideo ? `≥ ${formatAbbreviated(appliedRanges.minGmvVideo, true)}` : ''} {appliedRanges.maxGmvVideo ? `≤ ${formatAbbreviated(appliedRanges.maxGmvVideo, true)}` : ''}</span>
+              <button 
+                type="button" 
+                onClick={() => { 
+                  setMinGmvVideoInput(""); 
+                  setMaxGmvVideoInput(""); 
+                  setAppliedRanges(prev => ({ ...prev, minGmvVideo: null, maxGmvVideo: null })); 
+                }} 
+                className="hover:text-cyan-900 cursor-pointer p-0.5 rounded hover:bg-cyan-100"
+                title="Hapus filter GMV Video"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </span>
+          )}
+
+          {(appliedRanges.minGmvLive !== null || appliedRanges.maxGmvLive !== null) && (
+            <span className="inline-flex items-center gap-1.5 bg-rose-50 text-rose-700 border border-rose-200 px-2.5 py-1 rounded-lg font-medium shadow-2xs">
+              <span>GMV Live: {appliedRanges.minGmvLive ? `≥ ${formatAbbreviated(appliedRanges.minGmvLive, true)}` : ''} {appliedRanges.maxGmvLive ? `≤ ${formatAbbreviated(appliedRanges.maxGmvLive, true)}` : ''}</span>
+              <button 
+                type="button" 
+                onClick={() => { 
+                  setMinGmvLiveInput(""); 
+                  setMaxGmvLiveInput(""); 
+                  setAppliedRanges(prev => ({ ...prev, minGmvLive: null, maxGmvLive: null })); 
+                }} 
+                className="hover:text-rose-900 cursor-pointer p-0.5 rounded hover:bg-rose-100"
+                title="Hapus filter GMV Live"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </span>
+          )}
+
+          <button 
+            type="button"
+            onClick={() => {
+              setSortBy("");
+              resetAllRanges();
+            }}
+            className="text-xs text-rose-600 hover:text-rose-800 font-semibold underline ml-auto cursor-pointer"
+          >
+            Reset Semua Filter
+          </button>
+        </div>
+      )}
 
       {/* Toolbar Seleksi & Siapkan Antrean Update */}
       <div className="bg-slate-900 text-white p-3 px-4 rounded-xl flex items-center justify-between flex-wrap gap-3 shadow-md">
@@ -551,9 +1072,16 @@ export default function CreatorPoolPage() {
                 {/* Grid 3: Box Video & Box LIVE */}
                 <div className="grid grid-cols-2 gap-2 mb-2 text-[10.5px]">
                   <div className="bg-blue-50/70 border border-blue-100 rounded-lg p-2">
-                    <div className="font-bold text-blue-800 flex items-center gap-1">
-                      <Video className="w-3 h-3 shrink-0" />
-                      <span>Video ({snapshot?.videos_count_30d || 0} VT)</span>
+                    <div className="font-bold text-blue-800 flex items-center justify-between gap-1">
+                      <div className="flex items-center gap-1 truncate">
+                        <Video className="w-3 h-3 shrink-0" />
+                        <span>Video ({snapshot?.videos_count_30d || 0} VT)</span>
+                      </div>
+                      {Number(snapshot?.gmv_30d_video || 0) > 0 && (
+                        <span className="text-[10px] font-bold text-blue-900 bg-blue-100/90 px-1.5 py-0.2 rounded shrink-0">
+                          {formatAbbreviated(Number(snapshot.gmv_30d_video), true)}
+                        </span>
+                      )}
                     </div>
                     <div className="text-slate-600 mt-0.5">
                       Avg: <strong>{formatAbbreviated(Number(snapshot?.avg_video_views || 0), false)}</strong>
@@ -564,9 +1092,16 @@ export default function CreatorPoolPage() {
                   </div>
 
                   <div className="bg-rose-50/70 border border-rose-100 rounded-lg p-2">
-                    <div className="font-bold text-rose-800 flex items-center gap-1">
-                      <Radio className="w-3 h-3 shrink-0" />
-                      <span>LIVE ({snapshot?.live_streams_count_30d || 0} Sesi)</span>
+                    <div className="font-bold text-rose-800 flex items-center justify-between gap-1">
+                      <div className="flex items-center gap-1 truncate">
+                        <Radio className="w-3 h-3 shrink-0" />
+                        <span>LIVE ({snapshot?.live_streams_count_30d || 0} Sesi)</span>
+                      </div>
+                      {Number(snapshot?.gmv_30d_live || 0) > 0 && (
+                        <span className="text-[10px] font-bold text-rose-900 bg-rose-100/90 px-1.5 py-0.2 rounded shrink-0">
+                          {formatAbbreviated(Number(snapshot.gmv_30d_live), true)}
+                        </span>
+                      )}
                     </div>
                     <div className="text-slate-600 mt-0.5">
                       Avg: <strong>{formatAbbreviated(Number(snapshot?.avg_live_views || 0), false)}</strong>

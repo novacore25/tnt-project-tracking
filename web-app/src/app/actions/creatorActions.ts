@@ -41,6 +41,15 @@ export async function fetchCreatorsPaginated(params: {
   filterLevel?: string;
   filterAddedBy?: string;
   filterLastUpdatedBy?: string;
+  sortBy?: string;
+  minFollowers?: number | null;
+  maxFollowers?: number | null;
+  minGmv?: number | null;
+  maxGmv?: number | null;
+  minGmvVideo?: number | null;
+  maxGmvVideo?: number | null;
+  minGmvLive?: number | null;
+  maxGmvLive?: number | null;
 }) {
   const {
     pageNum,
@@ -53,7 +62,45 @@ export async function fetchCreatorsPaginated(params: {
     filterLevel = '',
     filterAddedBy = '',
     filterLastUpdatedBy = '',
+    sortBy = '',
+    minFollowers = null,
+    maxFollowers = null,
+    minGmv = null,
+    maxGmv = null,
+    minGmvVideo = null,
+    maxGmvVideo = null,
+    minGmvLive = null,
+    maxGmvLive = null,
   } = params;
+
+  const numMinFollowers = minFollowers != null && minFollowers !== ('' as any) ? Number(minFollowers) : null;
+  const numMaxFollowers = maxFollowers != null && maxFollowers !== ('' as any) ? Number(maxFollowers) : null;
+  const numMinGmv = minGmv != null && minGmv !== ('' as any) ? Number(minGmv) : null;
+  const numMaxGmv = maxGmv != null && maxGmv !== ('' as any) ? Number(maxGmv) : null;
+  const numMinGmvVideo = minGmvVideo != null && minGmvVideo !== ('' as any) ? Number(minGmvVideo) : null;
+  const numMaxGmvVideo = maxGmvVideo != null && maxGmvVideo !== ('' as any) ? Number(maxGmvVideo) : null;
+  const numMinGmvLive = minGmvLive != null && minGmvLive !== ('' as any) ? Number(minGmvLive) : null;
+  const numMaxGmvLive = maxGmvLive != null && maxGmvLive !== ('' as any) ? Number(maxGmvLive) : null;
+
+  const hasSortMetric = [
+    'gmv_desc', 'gmv_asc',
+    'followers_desc', 'followers_asc',
+    'gmv_video_desc', 'gmv_video_asc',
+    'gmv_live_desc', 'gmv_live_asc'
+  ].includes(sortBy);
+
+  const hasRangeMetric = Boolean(
+    (numMinFollowers !== null && !isNaN(numMinFollowers) && numMinFollowers > 0) ||
+    (numMaxFollowers !== null && !isNaN(numMaxFollowers) && numMaxFollowers > 0) ||
+    (numMinGmv !== null && !isNaN(numMinGmv) && numMinGmv > 0) ||
+    (numMaxGmv !== null && !isNaN(numMaxGmv) && numMaxGmv > 0) ||
+    (numMinGmvVideo !== null && !isNaN(numMinGmvVideo) && numMinGmvVideo > 0) ||
+    (numMaxGmvVideo !== null && !isNaN(numMaxGmvVideo) && numMaxGmvVideo > 0) ||
+    (numMinGmvLive !== null && !isNaN(numMinGmvLive) && numMinGmvLive > 0) ||
+    (numMaxGmvLive !== null && !isNaN(numMaxGmvLive) && numMaxGmvLive > 0)
+  );
+
+  const needsMetric = hasSortMetric || hasRangeMetric;
 
   const offset = pageNum * pageSize;
   const whereConditions: any[] = [];
@@ -115,45 +162,151 @@ export async function fetchCreatorsPaginated(params: {
     )`);
   }
 
+  // Metric Range Filters
+  if (numMinFollowers !== null && !isNaN(numMinFollowers) && numMinFollowers > 0) {
+    whereConditions.push(sql`ls.followers >= ${numMinFollowers}`);
+  }
+  if (numMaxFollowers !== null && !isNaN(numMaxFollowers) && numMaxFollowers > 0) {
+    whereConditions.push(sql`ls.followers <= ${numMaxFollowers}`);
+  }
+  if (numMinGmv !== null && !isNaN(numMinGmv) && numMinGmv > 0) {
+    whereConditions.push(sql`ls.gmv_30d >= ${numMinGmv}`);
+  }
+  if (numMaxGmv !== null && !isNaN(numMaxGmv) && numMaxGmv > 0) {
+    whereConditions.push(sql`ls.gmv_30d <= ${numMaxGmv}`);
+  }
+  if (numMinGmvVideo !== null && !isNaN(numMinGmvVideo) && numMinGmvVideo > 0) {
+    whereConditions.push(sql`ls.gmv_30d_video >= ${numMinGmvVideo}`);
+  }
+  if (numMaxGmvVideo !== null && !isNaN(numMaxGmvVideo) && numMaxGmvVideo > 0) {
+    whereConditions.push(sql`ls.gmv_30d_video <= ${numMaxGmvVideo}`);
+  }
+  if (numMinGmvLive !== null && !isNaN(numMinGmvLive) && numMinGmvLive > 0) {
+    whereConditions.push(sql`ls.gmv_30d_live >= ${numMinGmvLive}`);
+  }
+  if (numMaxGmvLive !== null && !isNaN(numMaxGmvLive) && numMaxGmvLive > 0) {
+    whereConditions.push(sql`ls.gmv_30d_live <= ${numMaxGmvLive}`);
+  }
+
+  // Sorting
+  let orderSql = sql`ORDER BY cr.id DESC`;
+  if (sortBy === 'gmv_desc') {
+    orderSql = sql`ORDER BY ls.gmv_30d DESC NULLS LAST, cr.id DESC`;
+  } else if (sortBy === 'gmv_asc') {
+    orderSql = sql`ORDER BY ls.gmv_30d ASC NULLS LAST, cr.id ASC`;
+  } else if (sortBy === 'followers_desc') {
+    orderSql = sql`ORDER BY ls.followers DESC NULLS LAST, cr.id DESC`;
+  } else if (sortBy === 'followers_asc') {
+    orderSql = sql`ORDER BY ls.followers ASC NULLS LAST, cr.id ASC`;
+  } else if (sortBy === 'gmv_video_desc') {
+    orderSql = sql`ORDER BY ls.gmv_30d_video DESC NULLS LAST, cr.id DESC`;
+  } else if (sortBy === 'gmv_video_asc') {
+    orderSql = sql`ORDER BY ls.gmv_30d_video ASC NULLS LAST, cr.id ASC`;
+  } else if (sortBy === 'gmv_live_desc') {
+    orderSql = sql`ORDER BY ls.gmv_30d_live DESC NULLS LAST, cr.id DESC`;
+  } else if (sortBy === 'gmv_live_asc') {
+    orderSql = sql`ORDER BY ls.gmv_30d_live ASC NULLS LAST, cr.id ASC`;
+  }
+
   const whereClause = whereConditions.length > 0
     ? sql`WHERE ${sql.join(whereConditions, sql` AND `)}`
     : sql``;
 
-  const [rows, countRes] = await Promise.all([
-    db.execute(sql`
-      SELECT 
-        cr.id, cr.username, cr.nama_asli, cr.display_name, cr.mcn, cr.avatar_url, cr.link_account, cr.created_at, cr.added_by, cr.last_updated_by,
-        (
-          SELECT json_agg(to_jsonb(cs) ORDER BY cs.tanggal_update DESC, cs.id DESC)
-          FROM creator_snapshots cs
-          WHERE cs.creator_id = cr.id
-        ) as creator_snapshots,
-        (
-          SELECT json_agg(json_build_object('niche_id', cn.niche_id))
-          FROM creator_niches cn
-          WHERE cn.creator_id = cr.id
-        ) as creator_niches,
-        (
-          SELECT json_agg(json_build_object(
-            'campaign_id', cc.campaign_id,
-            'approval', cc.approval,
-            'client_approval', cc.client_approval,
-            'tier', cc.tier
-          ))
-          FROM campaign_creators cc
-          WHERE cc.creator_id = cr.id
-        ) as campaign_creators
-      FROM creators cr
-      ${whereClause}
-      ORDER BY cr.id DESC
-      LIMIT ${pageSize} OFFSET ${offset}
-    `),
-    db.execute(sql`
-      SELECT COUNT(*)::int as count 
-      FROM creators cr 
-      ${whereClause}
-    `)
-  ]);
+  const [rows, countRes] = await Promise.all(
+    needsMetric
+      ? [
+          db.execute(sql`
+            WITH latest_snaps AS (
+              SELECT 
+                creator_id,
+                (array_remove(array_agg(followers ORDER BY tanggal_update DESC NULLS LAST, id DESC), NULL))[1] as followers,
+                (array_remove(array_agg(gmv_30d ORDER BY tanggal_update DESC NULLS LAST, id DESC), NULL))[1] as gmv_30d,
+                (array_remove(array_agg(gmv_30d_video ORDER BY tanggal_update DESC NULLS LAST, id DESC), NULL))[1] as gmv_30d_video,
+                (array_remove(array_agg(gmv_30d_live ORDER BY tanggal_update DESC NULLS LAST, id DESC), NULL))[1] as gmv_30d_live
+              FROM creator_snapshots
+              GROUP BY creator_id
+            )
+            SELECT 
+              cr.id, cr.username, cr.nama_asli, cr.display_name, cr.mcn, cr.avatar_url, cr.link_account, cr.created_at, cr.added_by, cr.last_updated_by,
+              (
+                SELECT json_agg(to_jsonb(cs) ORDER BY cs.tanggal_update DESC, cs.id DESC)
+                FROM creator_snapshots cs
+                WHERE cs.creator_id = cr.id
+              ) as creator_snapshots,
+              (
+                SELECT json_agg(json_build_object('niche_id', cn.niche_id))
+                FROM creator_niches cn
+                WHERE cn.creator_id = cr.id
+              ) as creator_niches,
+              (
+                SELECT json_agg(json_build_object(
+                  'campaign_id', cc.campaign_id,
+                  'approval', cc.approval,
+                  'client_approval', cc.client_approval,
+                  'tier', cc.tier
+                ))
+                FROM campaign_creators cc
+                WHERE cc.creator_id = cr.id
+              ) as campaign_creators
+            FROM creators cr
+            LEFT JOIN latest_snaps ls ON ls.creator_id = cr.id
+            ${whereClause}
+            ${orderSql}
+            LIMIT ${pageSize} OFFSET ${offset}
+          `),
+          db.execute(sql`
+            WITH latest_snaps AS (
+              SELECT 
+                creator_id,
+                (array_remove(array_agg(followers ORDER BY tanggal_update DESC NULLS LAST, id DESC), NULL))[1] as followers,
+                (array_remove(array_agg(gmv_30d ORDER BY tanggal_update DESC NULLS LAST, id DESC), NULL))[1] as gmv_30d,
+                (array_remove(array_agg(gmv_30d_video ORDER BY tanggal_update DESC NULLS LAST, id DESC), NULL))[1] as gmv_30d_video,
+                (array_remove(array_agg(gmv_30d_live ORDER BY tanggal_update DESC NULLS LAST, id DESC), NULL))[1] as gmv_30d_live
+              FROM creator_snapshots
+              GROUP BY creator_id
+            )
+            SELECT COUNT(*)::int as count 
+            FROM creators cr 
+            LEFT JOIN latest_snaps ls ON ls.creator_id = cr.id
+            ${whereClause}
+          `)
+        ]
+      : [
+          db.execute(sql`
+            SELECT 
+              cr.id, cr.username, cr.nama_asli, cr.display_name, cr.mcn, cr.avatar_url, cr.link_account, cr.created_at, cr.added_by, cr.last_updated_by,
+              (
+                SELECT json_agg(to_jsonb(cs) ORDER BY cs.tanggal_update DESC, cs.id DESC)
+                FROM creator_snapshots cs
+                WHERE cs.creator_id = cr.id
+              ) as creator_snapshots,
+              (
+                SELECT json_agg(json_build_object('niche_id', cn.niche_id))
+                FROM creator_niches cn
+                WHERE cn.creator_id = cr.id
+              ) as creator_niches,
+              (
+                SELECT json_agg(json_build_object(
+                  'campaign_id', cc.campaign_id,
+                  'approval', cc.approval,
+                  'client_approval', cc.client_approval,
+                  'tier', cc.tier
+                ))
+                FROM campaign_creators cc
+                WHERE cc.creator_id = cr.id
+              ) as campaign_creators
+            FROM creators cr
+            ${whereClause}
+            ORDER BY cr.id DESC
+            LIMIT ${pageSize} OFFSET ${offset}
+          `),
+          db.execute(sql`
+            SELECT COUNT(*)::int as count 
+            FROM creators cr 
+            ${whereClause}
+          `)
+        ]
+  );
 
   const total = (countRes as any[])[0]?.count || 0;
   return {
