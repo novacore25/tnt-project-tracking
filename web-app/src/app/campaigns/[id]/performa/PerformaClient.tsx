@@ -337,7 +337,8 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
             creator: mappedCreator,
             views: Number(v.video_views || 0),
             likes: Number(v.video_likes || 0),
-            contentType: (v.content_type || 'video').toLowerCase()
+            contentType: (v.content_type || 'video').toLowerCase(),
+            postTime: v.post_time
           });
         } else {
           const cur = orgUidMap.get(uid)!;
@@ -387,11 +388,13 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
         const isApproved = approvedUsernames.has(rawCreator) || approvedUsernames.has(mappedCreator);
         const isPending = pendingUsernames.has(rawCreator) || pendingUsernames.has(mappedCreator);
 
-        // Abaikan video organik yang di-upload sebelum campaign dimulai
+        // Periksa tanggal upload video organik
         if (!isLive) {
-          const uploadDateStr = extractTikTokUploadDate(uid);
+          let uploadDateStr = extractTikTokUploadDate(uid);
+          if ((!uploadDateStr || (campaignStartStr && uploadDateStr < campaignStartStr)) && (v as any).postTime) {
+            uploadDateStr = toWIBDateStr((v as any).postTime);
+          }
           if (uploadDateStr && campaignStartStr && uploadDateStr < campaignStartStr) {
-            allAnomalousVideoIds.add(uid);
             continue;
           }
         }
@@ -1472,20 +1475,6 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
                     </span>
                   </div>
                   <p className="text-[11px] font-semibold text-text-soft mt-[4px]">{totalCampaignLivestreams.toLocaleString()} <span className="font-normal">livestream</span></p>
-
-                  {totalAnomalousVideos > 0 && (
-                    <div className="mt-2.5">
-                      <Link
-                        href={`/campaigns/${campaignId}/video?view=audit&status=anomali`}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 rounded-lg transition-colors group cursor-pointer"
-                        title="Klik untuk melihat daftar video di luar periode campaign atau format bermasalah"
-                      >
-                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                        <span>{totalAnomalousVideos.toLocaleString()} video di luar periode / anomali</span>
-                        <ExternalLink className="w-3 h-3 text-amber-500 opacity-70 group-hover:opacity-100 transition-opacity" />
-                      </Link>
-                    </div>
-                  )}
                 </div>
                 <div className="p-[8px] bg-rose-50 rounded-[8px] text-rose-600"><PlaySquare className="w-5 h-5" /></div>
               </div>

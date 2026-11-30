@@ -365,7 +365,7 @@ export async function fetchPerformaPageFullDataAction(campaignId: number) {
           ORDER BY id ASC
         `).catch(() => []) as Promise<any[]>,
         db.execute(sql`
-          SELECT v.id, v.campaign_creator_id, v.urutan, v.link_video, v.link_draft, v.concept, v.vt_approval
+          SELECT v.id, v.campaign_creator_id, v.urutan, v.link_video, v.link_draft, v.concept, v.vt_approval, v.created_at
           FROM archive_videos v
           JOIN archive_campaign_creators cc ON v.campaign_creator_id = cc.id
           WHERE cc.campaign_id = ${campaignId}
@@ -450,7 +450,7 @@ export async function fetchPerformaPageFullDataAction(campaignId: number) {
         ORDER BY cc.id ASC
       `).catch(() => []) as Promise<any[]>,
       db.execute(sql`
-        SELECT v.id, v.campaign_creator_id, v.content_uid, v.vt_approval, v.urutan, v.link_video, v.link_draft, v.concept, v.sku_id
+        SELECT v.id, v.campaign_creator_id, v.content_uid, v.vt_approval, v.urutan, v.link_video, v.link_draft, v.concept, v.sku_id, v.created_at
         FROM videos v
         JOIN campaign_creators cc ON v.campaign_creator_id = cc.id
         WHERE cc.campaign_id = ${campaignId}
