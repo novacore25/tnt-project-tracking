@@ -365,11 +365,11 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
           // WAJIB cek `approval` juga. Dulu hanya `if (cc.approved_at)`, sehingga
           // kreator yang sudah di-approve lalu dibalik jadi not_approved/alternate
           // tetap terhitung "Kr Approve" pada tanggal approve yang lama.
-          // Itu membuat angka Kr Approve di halaman ini beda dari tab Listing
-          // (terverifikasi 265 vs 263 di campaign 57) DAN ikut menggeser
-          // sisa target kreator di kartu bulanan.
-          if (cc.approval === 'approved' && cc.approved_at) {
-            const approvedDateStr = toWIBDateStr(cc.approved_at);
+          // Fallback: Jika cc.approved_at bernilai NULL (misal kreator otomatis approved saat bulk import video),
+          // gunakan cc.created_at agar tetap terhitung di kartu performa bulanan (audit 30 Nov 2026).
+          const effectiveApprovedAt = cc.approved_at || cc.created_at;
+          if (cc.approval === 'approved' && effectiveApprovedAt) {
+            const approvedDateStr = toWIBDateStr(effectiveApprovedAt);
             let countCreator = true;
             if (approvedDateStr && campaignStartStr && approvedDateStr < campaignStartStr) countCreator = false;
             

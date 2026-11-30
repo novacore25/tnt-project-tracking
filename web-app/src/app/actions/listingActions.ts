@@ -141,6 +141,14 @@ export async function batchUpdateCampaignCreatorsAction(
             .update(campaignCreators)
             .set(setValues)
             .where(eq(campaignCreators.id, item.id));
+
+          if (item.approval === 'approved') {
+            await tx.execute(sql`
+              UPDATE campaign_creators
+              SET approved_at = COALESCE(approved_at, NOW())
+              WHERE id = ${item.id} AND approved_at IS NULL
+            `);
+          }
         }
       }
     });

@@ -1541,12 +1541,12 @@ export async function commitBulkImportVideosAction(
         await tx.execute(sql`
           INSERT INTO campaign_creators (
             campaign_id, creator_id, tier, price, qty_vt, qty_live, content_type,
-            approval, pic_assist, notes_manager, notes_pic, sample_progress,
+            approval, approved_at, pic_assist, notes_manager, notes_pic, sample_progress,
             gmv_organic_legacy, gmv_ads_legacy, status_bayar, nominal_pelunasan,
             client_approval, added_by
           ) VALUES (
             ${campaignId}, ${creatorId}, 'Nano', 0, ${vidsCount}, 0, 'Video',
-            'approved', ${picName || '-'}, '', '', 'Belum',
+            'approved', NOW(), ${picName || '-'}, '', '', 'Belum',
             0, 0, 'belum', 0,
             'not_required', ${addedById || null}
           )
