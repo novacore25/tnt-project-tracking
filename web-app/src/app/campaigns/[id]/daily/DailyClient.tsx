@@ -207,6 +207,12 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
           .map(cc => (cc.creators?.username || '').toLowerCase().trim())
           .filter(Boolean)
       );
+      const approvedCcIdSet = new Set(
+        allVideosFromCreators
+          .filter(cc => cc.approval === 'approved' || cc.approval === 'alternate')
+          .map(cc => String(cc.id))
+      );
+      const processedVideoIdSet = new Set<string>();
 
       const dailySalesMap = new Map<string, {
         date_str: string;
@@ -407,25 +413,35 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
           const uidStr = v.content_uid.toString().trim();
           const cType = (v.content_type || '').toLowerCase();
           const isLive = cType.includes('live') || cType.includes('livestream');
+          const creatorUname = (v.creator_username || '').toLowerCase().trim();
+          const prodName = skuNameMap.get(rawPid) || v.product_id;
+
+          // HANYA video dari kreator yang statusnya approved/alternate yang dihitung ke target approved.
+          // Sama persis dengan filter di PerformaClient.tsx!
+          const isApproved = approvedUsernameSet.has(creatorUname);
+          if (!isApproved) return;
 
           let dateStr: string | null = null;
           if (!isLive) {
-            dateStr = extractTikTokUploadDate(uidStr) || toWIBDateStr(v.post_time);
+            dateStr = extractTikTokUploadDate(uidStr);
+            if ((!dateStr || (campaignStartStr && dateStr < campaignStartStr)) && v.post_time) {
+              dateStr = toWIBDateStr(v.post_time);
+            }
+            if ((!dateStr || (campaignStartStr && dateStr < campaignStartStr)) && campaignStartStr) {
+              dateStr = campaignStartStr;
+            }
           } else {
-            dateStr = toWIBDateStr(v.post_time);
+            dateStr = toWIBDateStr(v.post_time) || campaignStartStr;
           }
 
           if (!dateStr) return;
-          if (campaignStartStr && dateStr < campaignStartStr) return;
 
           initGroup(dateStr);
           const monthStr = dateStr.substring(0, 7);
           initMonthlyGroup(monthStr);
 
-          const creatorUname = (v.creator_username || '').toLowerCase().trim();
-          const prodName = skuNameMap.get(rawPid) || v.product_id;
-
           if (!isLive) {
+            processedVideoIdSet.add(uidStr);
             grouped[dateStr].videos.add(uidStr);
             if (creatorUname) grouped[dateStr].videoCreators.add(creatorUname);
             monthlyGrouped[monthStr].videos.add(uidStr);
@@ -562,6 +578,7 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
       if (manualVideoList.length > 0) {
         manualVideoList.forEach((v: any) => {
           if (!v.link_video) return; // Ignore empty draft slots
+          if (/drive\.google\.com|docs\.google\.com/i.test(v.link_video)) return;
 
           const match = String(v.link_video).match(/\/video\/(\d+)/);
           const videoId = match ? match[1] : (v.content_uid || v.id).toString();
@@ -569,14 +586,21 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
           // Jika UID ini adalah livestream, jangan masukkan ke daftar video
           if (liveUidSet.has(videoId)) return;
 
+          const username = (v.creator_username || 'unknown').toLowerCase().trim();
+          const isApproved = (v.campaign_creator_id && approvedCcIdSet.has(String(v.campaign_creator_id))) ||
+                             (username !== 'unknown' && approvedUsernameSet.has(username));
+          if (!isApproved) return;
+
           let uploadDateStr = match ? extractTikTokUploadDate(match[1]) : null;
           // Kebijakan toleransi: jika tanggal upload TikTok sebelum campaign start atau tidak valid,
           // samakan tanggalnya dengan tanggal PIC input (v.created_at) agar tetap masuk performa daily
           if ((!uploadDateStr || (campaignStartStr && uploadDateStr < campaignStartStr)) && v.created_at) {
             uploadDateStr = toWIBDateStr(v.created_at);
           }
+          if ((!uploadDateStr || (campaignStartStr && uploadDateStr < campaignStartStr)) && campaignStartStr) {
+            uploadDateStr = campaignStartStr;
+          }
           if (!uploadDateStr) return;
-          if (campaignStartStr && uploadDateStr < campaignStartStr) return;
 
           // Normalisasi upload date 2026-08-31 pada campaign yang mulai akhir Agustus ke 2026-09
           let monthStr = uploadDateStr.substring(0, 7);
@@ -584,8 +608,16 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
             monthStr = '2026-09';
           }
 
-          const username = (v.creator_username || 'unknown').toLowerCase().trim();
-          if (approvedUsernameSet.size > 0 && username !== 'unknown' && !approvedUsernameSet.has(username)) return;
+          // Lookup if TikTok sync already has views/likes for this video
+          const organicStat = orgVideoStatsMap.get(videoId);
+          const resolvedViews = Math.max(Number(v.views || 0), organicStat?.views || 0);
+          const resolvedLikes = Math.max(Number(v.likes || 0), organicStat?.likes || 0);
+
+          // Jika video ini SUDAH diproses (misal dari organic_videos), jangan tambahkan duplicate count ke bulan lain
+          if (processedVideoIdSet.has(videoId)) {
+            return;
+          }
+          processedVideoIdSet.add(videoId);
 
           initGroup(uploadDateStr);
           grouped[uploadDateStr].videos.add(videoId);
@@ -598,11 +630,6 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
           if (username && username !== 'unknown') {
             monthlyGrouped[monthStr].videoCreators.add(username);
           }
-
-              // Lookup if TikTok sync already has views/likes for this video
-              const organicStat = orgVideoStatsMap.get(videoId);
-              const resolvedViews = Math.max(Number(v.views || 0), organicStat?.views || 0);
-              const resolvedLikes = Math.max(Number(v.likes || 0), organicStat?.likes || 0);
 
               // Daily video list
               const existingDayVid = grouped[uploadDateStr].videoList.find(item => item.videoId === videoId);

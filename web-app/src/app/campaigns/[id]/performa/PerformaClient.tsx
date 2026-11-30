@@ -394,9 +394,6 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
           if ((!uploadDateStr || (campaignStartStr && uploadDateStr < campaignStartStr)) && (v as any).postTime) {
             uploadDateStr = toWIBDateStr((v as any).postTime);
           }
-          if (uploadDateStr && campaignStartStr && uploadDateStr < campaignStartStr) {
-            continue;
-          }
         }
 
         if (isApproved) {
@@ -476,7 +473,6 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
 
           if (isEffectiveBeforeStart || !uploadDateStr) {
             allAnomalousVideoIds.add(id);
-            continue; // Abaikan jika setelah disamakan tgl input PIC masih di luar periode
           }
 
           if (isApproved) {
