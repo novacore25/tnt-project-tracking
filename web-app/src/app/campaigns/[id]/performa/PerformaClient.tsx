@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { TrendingUp, BarChart3, Activity, ArrowUpDown, ChevronDown, ChevronRight, ChevronUp, Edit2, Check, X, Loader2, Eye, EyeOff, SlidersHorizontal, RotateCcw, Users, PlaySquare, Download, ShoppingCart, ExternalLink, Package, Trophy, PlayCircle, Clock, Truck } from "lucide-react";
+import { TrendingUp, BarChart3, Activity, ArrowUpDown, ChevronDown, ChevronRight, ChevronUp, Edit2, Check, X, Loader2, Eye, EyeOff, SlidersHorizontal, RotateCcw, Users, PlaySquare, Download, ShoppingCart, ExternalLink, Package, Trophy, PlayCircle, Clock, Truck, AlertTriangle } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { exportToCSV } from "@/utils/exportCsv";
@@ -10,6 +10,25 @@ import { formatDate } from "@/utils/formatters";
 import { useAuth } from "@/providers/AuthProvider";
 import { useCampaignFilter } from "@/providers/CampaignFilterProvider";
 import { fetchPerformaPageFullDataAction, updateAdsPerformanceKursAction } from "@/app/actions/campaignPageActions";
+
+function extractTikTokUploadDate(videoId: string): string | null {
+  try {
+    const cleanId = String(videoId).trim();
+    if (!/^\d{15,22}$/.test(cleanId)) return null;
+    const id = BigInt(cleanId);
+    const timestamp = Number(id >> BigInt(32)) * 1000;
+    const minTs = 1451606400000; // 2016-01-01
+    const maxTs = Date.now() + (2 * 24 * 60 * 60 * 1000);
+    if (timestamp < minTs || timestamp > maxTs) return null;
+
+    const d = new Date(timestamp);
+    if (isNaN(d.getTime())) return null;
+    const wibTime = new Date(d.getTime() + (7 * 60 * 60 * 1000));
+    return wibTime.toISOString().substring(0, 10);
+  } catch {
+    return null;
+  }
+}
 
 export default function CampaignPerformaClient({ campaignId }: { campaignId: number }) {
   const router = useRouter();
@@ -32,6 +51,7 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
   const [initialTotalLikes, setInitialTotalLikes] = useState(0);
   const [initialTotalVideos, setInitialTotalVideos] = useState(0);
   const [initialTotalLivestreams, setInitialTotalLivestreams] = useState(0);
+  const [initialTotalAnomalousVideos, setInitialTotalAnomalousVideos] = useState(0);
   const [hasSkus, setHasSkus] = useState(true);
   const [isLoading, setIsLoading] = useState(true);
   const [creatorAddressMap, setCreatorAddressMap] = useState<Map<number, string>>(new Map());
@@ -170,6 +190,7 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
       if (!res.success || !res.campaign) return;
 
       if (res.campaign) setCampaign(res.campaign);
+      const campaignStartStr = res.campaign?.start_date ? String(res.campaign.start_date).substring(0, 10) : null;
       if (res.concepts) {
         const sortedConcepts = [...res.concepts].sort((a: any, b: any) => (Number(a.no_konsep) || 0) - (Number(b.no_konsep) || 0));
         setMasterConcepts(sortedConcepts);
@@ -321,11 +342,13 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
       let calcTotalLikes = 0;
       let calcUniqueVideos = 0;
       let calcUniqueLivestreams = 0;
+      let calcAnomalousVideos = 0;
 
       // Deduplication sets across TikTok reports and manual PIC inputs
       const allApprovedVideoIds = new Set<string>();
       const allPendingVideoIds = new Set<string>();
       const allUniqueLiveIds = new Set<string>();
+      const allAnomalousVideoIds = new Set<string>();
 
       // Uid yang `organic_videos` tandai sebagai live. Dipakai untuk memisahkan
       // baris tabel `videos` yang sebenarnya livestream (keputusan owner
@@ -355,6 +378,15 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
         const mappedCreator = aliasToPrimaryMap.get(rawCreator) || rawCreator;
         const isApproved = approvedUsernames.has(rawCreator) || approvedUsernames.has(mappedCreator);
         const isPending = pendingUsernames.has(rawCreator) || pendingUsernames.has(mappedCreator);
+
+        // Abaikan video organik yang di-upload sebelum campaign dimulai
+        if (!isLive) {
+          const uploadDateStr = extractTikTokUploadDate(uid);
+          if (uploadDateStr && campaignStartStr && uploadDateStr < campaignStartStr) {
+            allAnomalousVideoIds.add(uid);
+            continue;
+          }
+        }
 
         if (isApproved) {
           if (!isLive) {
@@ -396,32 +428,42 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
           // Validasi: Dilarang menghitung link draft Google Drive sebagai video
           if (!v.content_uid && v.link_video && /drive\.google\.com|docs\.google\.com/i.test(v.link_video)) continue;
 
-          const id = v.content_uid 
-            ? String(v.content_uid).trim()
-            : (v.link_video ? (v.link_video.match(/video\/(\d+)/)?.[1] || v.link_video) : null);
+          const match = String(v.link_video || '').match(/\/video\/(\d+)/);
+          const rawVidId = match ? match[1] : (v.content_uid ? String(v.content_uid).trim() : null);
+          const id = rawVidId || (v.link_video ? String(v.link_video).trim() : null);
           if (!id) continue;
-          if (id) {
-            // Pisahkan live dari video (keputusan owner 2 Okt 2026):
-            // video hanya menghitung video, live hanya menghitung live.
-            // Sumber kebenaran = `organic_videos.content_type`, karena
-            // tabel `videos` tidak punya kolom tipe. 654 baris di tabel
-            // `videos` ternyata livestream (docs/sql/58). Link video tidak
-            // bisa jadi patokan: 0 link mengandung '/live/'.
-            if (liveUidSet.has(id)) {
-              allUniqueLiveIds.add(id);
-              if (perf) perf.live_uids.add(id);
-              continue;                      // BUKAN video
+
+          // Pisahkan live dari video (keputusan owner 2 Okt 2026):
+          // video hanya menghitung video, live hanya menghitung live.
+          // Sumber kebenaran = `organic_videos.content_type`, karena
+          // tabel `videos` tidak punya kolom tipe. 654 baris di tabel
+          // `videos` ternyata livestream (docs/sql/58). Link video tidak
+          // bisa jadi patokan: 0 link mengandung '/live/'.
+          if (liveUidSet.has(id)) {
+            allUniqueLiveIds.add(id);
+            if (perf) perf.live_uids.add(id);
+            continue;                      // BUKAN video
+          }
+
+          // Cek anomali: video di-upload sebelum campaign start ATAU ID tidak valid
+          const uploadDateStr = rawVidId ? extractTikTokUploadDate(rawVidId) : null;
+          const isInvalidId = rawVidId ? !/^\d{19}$/.test(rawVidId) : true;
+          const isBeforeStart = Boolean(uploadDateStr && campaignStartStr && uploadDateStr < campaignStartStr);
+
+          if (isBeforeStart || isInvalidId) {
+            allAnomalousVideoIds.add(id);
+            continue; // Abaikan dari hitungan video target approved/pending
+          }
+
+          if (isApproved) {
+            allApprovedVideoIds.add(id);
+          } else {
+            if (!allApprovedVideoIds.has(id)) {
+              allPendingVideoIds.add(id);
             }
-            if (isApproved) {
-              allApprovedVideoIds.add(id);
-            } else {
-              if (!allApprovedVideoIds.has(id)) {
-                allPendingVideoIds.add(id);
-              }
-            }
-            if (perf) {
-              perf.video_uids.add(id);
-            }
+          }
+          if (perf) {
+            perf.video_uids.add(id);
           }
         }
       }
@@ -433,11 +475,13 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
 
       calcUniqueVideos = allApprovedVideoIds.size;
       calcUniqueLivestreams = allUniqueLiveIds.size;
+      calcAnomalousVideos = allAnomalousVideoIds.size;
 
       setInitialTotalViews(calcTotalViews);
       setInitialTotalLikes(calcTotalLikes);
       setInitialTotalVideos(calcUniqueVideos);
       setInitialTotalLivestreams(calcUniqueLivestreams);
+      setInitialTotalAnomalousVideos(calcAnomalousVideos);
 
       setInitialTotalOrganic(calcOrganicGmv);
       setInitialUnattributedGmv(calcUnattributedGmv);
@@ -1120,6 +1164,8 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
             ? initialTotalLivestreams 
             : (Number(totalSales?.totalLivestreams || 0) || fbLivestreams))));
 
+  const totalAnomalousVideos = isGated ? 0 : initialTotalAnomalousVideos;
+
   const totalOrganic = isGated ? 0 : (isFiltered ? fbOrganic : (initialTotalOrganic || fbOrganic));
   // Total Ads GMV = ALL ads in this campaign (global, same as Ads Report page)
   // Always use client-side calculation for consistency with Ads Report
@@ -1405,6 +1451,20 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
                     </span>
                   </div>
                   <p className="text-[11px] font-semibold text-text-soft mt-[4px]">{totalCampaignLivestreams.toLocaleString()} <span className="font-normal">livestream</span></p>
+
+                  {totalAnomalousVideos > 0 && (
+                    <div className="mt-2.5">
+                      <Link
+                        href={`/campaigns/${campaignId}/video?view=audit&status=anomali`}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 rounded-lg transition-colors group cursor-pointer"
+                        title="Klik untuk melihat daftar video di luar periode campaign atau format bermasalah"
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <span>{totalAnomalousVideos.toLocaleString()} video di luar periode / anomali</span>
+                        <ExternalLink className="w-3 h-3 text-amber-500 opacity-70 group-hover:opacity-100 transition-opacity" />
+                      </Link>
+                    </div>
+                  )}
                 </div>
                 <div className="p-[8px] bg-rose-50 rounded-[8px] text-rose-600"><PlaySquare className="w-5 h-5" /></div>
               </div>

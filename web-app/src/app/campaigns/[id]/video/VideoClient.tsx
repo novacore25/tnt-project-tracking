@@ -80,6 +80,25 @@ function extractTikTokUploadDate(videoId: string): string | null {
   }
 }
 
+function extractTikTokUploadDateWib(videoId: string): string | null {
+  try {
+    const cleanId = String(videoId).trim();
+    if (!/^\d{15,22}$/.test(cleanId)) return null;
+    const id = BigInt(cleanId);
+    const timestamp = Number(id >> BigInt(32)) * 1000;
+    const minTs = 1451606400000; // 2016-01-01
+    const maxTs = Date.now() + (2 * 24 * 60 * 60 * 1000);
+    if (timestamp < minTs || timestamp > maxTs) return null;
+
+    const d = new Date(timestamp);
+    if (isNaN(d.getTime())) return null;
+    const wibTime = new Date(d.getTime() + (7 * 60 * 60 * 1000));
+    return wibTime.toISOString().substring(0, 10);
+  } catch {
+    return null;
+  }
+}
+
 export default function CampaignVideoPage({
   initialListingData,
   initialVideos,
@@ -174,7 +193,7 @@ export default function CampaignVideoPage({
   const [expandedGroups, setExpandedGroups] = useState<Set<number>>(new Set());
   const [clientPage, setClientPage] = useState(1);
   const [viewMode, setViewMode] = useState<'creator' | 'video' | 'draft' | 'date' | 'audit'>('creator');
-  const [auditFilterStatus, setAuditFilterStatus] = useState<'all' | 'connected' | 'unconnected' | 'pending'>('all');
+  const [auditFilterStatus, setAuditFilterStatus] = useState<'all' | 'connected' | 'unconnected' | 'pending' | 'anomali'>('all');
   const [auditSearch, setAuditSearch] = useState('');
   const [auditPage, setAuditPage] = useState(0);
   const [copiedId, setCopiedId] = useState<number | null>(null);
@@ -326,6 +345,21 @@ export default function CampaignVideoPage({
       }
     });
   }, [campaignId, listingData.length]);
+
+  // Auto-switch to audit view & status filter if URL parameters are set (e.g. from Performa anomaly badge)
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search);
+      const view = sp.get('view');
+      const status = sp.get('status');
+      if (view === 'audit') {
+        setViewMode('audit');
+        if (status === 'anomali') {
+          setAuditFilterStatus('anomali');
+        }
+      }
+    }
+  }, []);
 
   // Reset clientPage when filters change
   useEffect(() => {
@@ -1831,11 +1865,25 @@ export default function CampaignVideoPage({
       const gmv = Number(matchedStat?.gmv) || 0;
       const isConnected = Boolean(matchedStat && (views > 0 || likes > 0 || gmv > 0));
 
-      // Diagnosa status koneksi TikTok
+      // Cek anomali: di-upload sebelum campaign dimulai ATAU format ID video tidak valid
+      const campaignStartStr = campaign?.start_date ? String(campaign.start_date).substring(0, 10) : null;
+      const rawVidId = parsedUid || cUid;
+      const uploadDateWib = rawVidId ? extractTikTokUploadDateWib(rawVidId) : null;
+      const isInvalidId = rawVidId ? !/^\d{19}$/.test(rawVidId) : true;
+      const isBeforeStart = Boolean(uploadDateWib && campaignStartStr && uploadDateWib < campaignStartStr);
+      const isAnomali = isBeforeStart || isInvalidId;
+
+      // Diagnosa status koneksi TikTok & anomali
       let diagnosa = '';
       let diagnosaType: 'success' | 'warning' | 'error' | 'info' = 'info';
 
-      if (isConnected) {
+      if (isBeforeStart) {
+        diagnosa = `⚠️ Di-upload ${uploadDateWib} (sebelum campaign dimulai: ${campaignStartStr}). Tidak dihitung ke target video campaign.`;
+        diagnosaType = 'warning';
+      } else if (isInvalidId) {
+        diagnosa = `⚠️ Format ID Video tidak valid (${rawVidId ? rawVidId.length + ' digit' : 'kosong'}). Tidak dapat diverifikasi TikTok & tidak dihitung ke target.`;
+        diagnosaType = 'error';
+      } else if (isConnected) {
         diagnosa = 'Terkoneksi dengan data TikTok (Views / Sales aktif)';
         diagnosaType = 'success';
       } else {
@@ -1861,22 +1909,26 @@ export default function CampaignVideoPage({
         likes,
         gmv,
         isConnected,
+        isAnomali,
+        uploadDateWib,
         diagnosa,
         diagnosaType,
         extractedUid: cUid || parsedUid || '-'
       };
     });
-  }, [localVideos, initialVideos, listingData, initialListingData, campaign_creators, creators]);
+  }, [localVideos, initialVideos, listingData, initialListingData, campaign_creators, creators, campaign]);
 
   const filteredAuditVideos = React.useMemo(() => {
     let list = historyVideos;
 
     if (auditFilterStatus === 'connected') {
-      list = list.filter(v => v.isConnected);
+      list = list.filter(v => v.isConnected && !v.isAnomali);
     } else if (auditFilterStatus === 'unconnected') {
-      list = list.filter(v => !v.isConnected);
+      list = list.filter(v => !v.isConnected && !v.isAnomali);
     } else if (auditFilterStatus === 'pending') {
-      list = list.filter(v => v.approval.toLowerCase() !== 'approved');
+      list = list.filter(v => v.approval.toLowerCase() !== 'approved' && !v.isAnomali);
+    } else if (auditFilterStatus === 'anomali') {
+      list = list.filter(v => v.isAnomali);
     }
 
     if (auditSearch.trim()) {
@@ -1895,10 +1947,12 @@ export default function CampaignVideoPage({
 
   const auditSummaryStats = React.useMemo(() => {
     const total = historyVideos.length;
-    const connected = historyVideos.filter(v => v.isConnected).length;
-    const unconnected = total - connected;
-    const pending = historyVideos.filter(v => v.approval.toLowerCase() !== 'approved').length;
-    return { total, connected, unconnected, pending };
+    const anomali = historyVideos.filter(v => v.isAnomali).length;
+    const nonAnomali = historyVideos.filter(v => !v.isAnomali);
+    const connected = nonAnomali.filter(v => v.isConnected).length;
+    const unconnected = nonAnomali.filter(v => !v.isConnected).length;
+    const pending = nonAnomali.filter(v => v.approval.toLowerCase() !== 'approved').length;
+    return { total, connected, unconnected, pending, anomali };
   }, [historyVideos]);
 
   const AUDIT_PAGE_SIZE = 20;
@@ -1978,11 +2032,16 @@ export default function CampaignVideoPage({
                     >
                       <History className="w-4 h-4" />
                       Riwayat & Audit Import
-                      {auditSummaryStats.unconnected > 0 && (
+                      {auditSummaryStats.anomali > 0 ? (
+                        <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 ml-1 flex items-center gap-1" title={`${auditSummaryStats.anomali} video di luar periode campaign`}>
+                          <AlertTriangle className="w-3 h-3 text-amber-600 inline" />
+                          {auditSummaryStats.anomali}
+                        </span>
+                      ) : auditSummaryStats.unconnected > 0 ? (
                         <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 ml-1" title={`${auditSummaryStats.unconnected} video belum terkoneksi data TikTok`}>
                           {auditSummaryStats.unconnected}
                         </span>
-                      )}
+                      ) : null}
                     </button>
                  </div>
                 <div className="flex items-center gap-2">
@@ -2974,7 +3033,7 @@ export default function CampaignVideoPage({
         ) : viewMode === 'audit' ? (
           <div className="space-y-6 pb-[24px]">
             {/* Summary Stat Cards */}
-            <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
               <button 
                 onClick={() => { setAuditFilterStatus('all'); setAuditPage(0); }} 
                 className={`p-4 rounded-xl border text-left transition-all ${auditFilterStatus === 'all' ? 'bg-indigo-50/80 border-indigo-300 ring-2 ring-indigo-200' : 'bg-white border-slate-200 hover:bg-slate-50'}`}
@@ -3018,6 +3077,18 @@ export default function CampaignVideoPage({
                 </div>
                 <div className="text-2xl font-bold text-rose-800 mt-1">{auditSummaryStats.pending}</div>
                 <div className="text-[11px] text-rose-600 mt-0.5">Belum di-approve di listingan</div>
+              </button>
+
+              <button 
+                onClick={() => { setAuditFilterStatus('anomali'); setAuditPage(0); }} 
+                className={`p-4 rounded-xl border text-left transition-all ${auditFilterStatus === 'anomali' ? 'bg-amber-50/90 border-amber-300 ring-2 ring-amber-300' : 'bg-white border-slate-200 hover:bg-slate-50'}`}
+              >
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-700 uppercase tracking-wider">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                  Di Luar Periode
+                </div>
+                <div className="text-2xl font-bold text-amber-800 mt-1">{auditSummaryStats.anomali}</div>
+                <div className="text-[11px] text-amber-600 mt-0.5">Sebelum start / format salah</div>
               </button>
             </div>
 
@@ -3064,6 +3135,12 @@ export default function CampaignVideoPage({
                     className={`px-2.5 py-1 rounded-md transition-colors ${auditFilterStatus === 'pending' ? 'bg-white text-rose-700 shadow-xs font-semibold' : 'text-slate-600 hover:text-slate-900'}`}
                   >
                     Pending ({auditSummaryStats.pending})
+                  </button>
+                  <button 
+                    onClick={() => { setAuditFilterStatus('anomali'); setAuditPage(0); }} 
+                    className={`px-2.5 py-1 rounded-md transition-colors ${auditFilterStatus === 'anomali' ? 'bg-white text-amber-700 shadow-xs font-semibold' : 'text-slate-600 hover:text-slate-900'}`}
+                  >
+                    Di Luar Periode ({auditSummaryStats.anomali})
                   </button>
                 </div>
               </div>
@@ -3222,7 +3299,12 @@ export default function CampaignVideoPage({
 
                             {/* Status Koneksi TikTok */}
                             <td className="p-3.5 align-top">
-                              {v.isConnected ? (
+                              {v.isAnomali ? (
+                                <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-300 shadow-xs">
+                                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                                  Di Luar Periode ❌
+                                </div>
+                              ) : v.isConnected ? (
                                 <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-xs">
                                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
                                   Terkoneksi ✅
