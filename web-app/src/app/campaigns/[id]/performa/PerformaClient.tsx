@@ -30,6 +30,14 @@ function extractTikTokUploadDate(videoId: string): string | null {
   }
 }
 
+function toWIBDateStr(val: any): string | null {
+  if (!val) return null;
+  const d = new Date(val);
+  if (isNaN(d.getTime())) return null;
+  const wibTime = new Date(d.getTime() + (7 * 60 * 60 * 1000));
+  return wibTime.toISOString().substring(0, 10);
+}
+
 export default function CampaignPerformaClient({ campaignId }: { campaignId: number }) {
   const router = useRouter();
 
@@ -446,13 +454,26 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
           }
 
           // Cek anomali: video di-upload sebelum campaign start ATAU ID tidak valid
-          const uploadDateStr = rawVidId ? extractTikTokUploadDate(rawVidId) : null;
+          let uploadDateStr = rawVidId ? extractTikTokUploadDate(rawVidId) : null;
           const isInvalidId = rawVidId ? !/^\d{19}$/.test(rawVidId) : true;
           const isBeforeStart = Boolean(uploadDateStr && campaignStartStr && uploadDateStr < campaignStartStr);
 
-          if (isBeforeStart || isInvalidId) {
+          // Kebijakan toleransi: jika tanggal upload TikTok sebelum campaign start atau format tidak valid,
+          // samakan tanggalnya dengan tanggal PIC input (v.created_at) agar tetap masuk performa
+          let isNormalizedToInput = false;
+          if ((isBeforeStart || isInvalidId) && v.created_at) {
+            const inputDateStr = toWIBDateStr(v.created_at);
+            if (!campaignStartStr || inputDateStr >= campaignStartStr) {
+              uploadDateStr = inputDateStr;
+              isNormalizedToInput = true;
+            }
+          }
+
+          const isEffectiveBeforeStart = Boolean(uploadDateStr && campaignStartStr && uploadDateStr < campaignStartStr);
+
+          if (isEffectiveBeforeStart || !uploadDateStr) {
             allAnomalousVideoIds.add(id);
-            continue; // Abaikan dari hitungan video target approved/pending
+            continue; // Abaikan jika setelah disamakan tgl input PIC masih di luar periode
           }
 
           if (isApproved) {

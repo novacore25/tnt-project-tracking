@@ -1865,19 +1865,26 @@ export default function CampaignVideoPage({
       const gmv = Number(matchedStat?.gmv) || 0;
       const isConnected = Boolean(matchedStat && (views > 0 || likes > 0 || gmv > 0));
 
-      // Cek anomali: di-upload sebelum campaign dimulai ATAU format ID video tidak valid
+      // Cek anomali & penyesuaian tanggal ke tanggal input PIC
       const campaignStartStr = campaign?.start_date ? String(campaign.start_date).substring(0, 10) : null;
       const rawVidId = parsedUid || cUid;
       const uploadDateWib = rawVidId ? extractTikTokUploadDateWib(rawVidId) : null;
       const isInvalidId = rawVidId ? !/^\d{19}$/.test(rawVidId) : true;
-      const isBeforeStart = Boolean(uploadDateWib && campaignStartStr && uploadDateWib < campaignStartStr);
-      const isAnomali = isBeforeStart || isInvalidId;
+      const isSnowflakeBeforeStart = Boolean(uploadDateWib && campaignStartStr && uploadDateWib < campaignStartStr);
+
+      const inputDateWib = v.created_at ? new Date(new Date(v.created_at).getTime() + 7 * 3600 * 1000).toISOString().substring(0, 10) : null;
+      const isNormalizedToInputDate = (isSnowflakeBeforeStart || isInvalidId) && Boolean(inputDateWib && (!campaignStartStr || inputDateWib >= campaignStartStr));
+
+      const isAnomali = !isNormalizedToInputDate && (isSnowflakeBeforeStart || isInvalidId);
 
       // Diagnosa status koneksi TikTok & anomali
       let diagnosa = '';
       let diagnosaType: 'success' | 'warning' | 'error' | 'info' = 'info';
 
-      if (isBeforeStart) {
+      if (isNormalizedToInputDate) {
+        diagnosa = `ℹ️ Tanggal upload TikTok (${uploadDateWib || 'format tidak standar'}) disesuaikan ke tanggal input PIC (${inputDateWib}) agar tetap terhitung.`;
+        diagnosaType = 'info';
+      } else if (isSnowflakeBeforeStart) {
         diagnosa = `⚠️ Di-upload ${uploadDateWib} (sebelum campaign dimulai: ${campaignStartStr}). Tidak dihitung ke target video campaign.`;
         diagnosaType = 'warning';
       } else if (isInvalidId) {
@@ -1910,7 +1917,8 @@ export default function CampaignVideoPage({
         gmv,
         isConnected,
         isAnomali,
-        uploadDateWib,
+        isNormalizedToInputDate,
+        uploadDateWib: isNormalizedToInputDate ? inputDateWib : uploadDateWib,
         diagnosa,
         diagnosaType,
         extractedUid: cUid || parsedUid || '-'
@@ -3303,6 +3311,11 @@ export default function CampaignVideoPage({
                                 <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-300 shadow-xs">
                                   <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
                                   Di Luar Periode ❌
+                                </div>
+                              ) : v.isNormalizedToInputDate ? (
+                                <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200 shadow-xs" title="Tanggal link disamakan dengan tanggal input PIC">
+                                  <Clock className="w-3.5 h-3.5 text-blue-600" />
+                                  Input PIC (Disesuaikan) ℹ️
                                 </div>
                               ) : v.isConnected ? (
                                 <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-xs">

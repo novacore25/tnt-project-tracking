@@ -570,7 +570,9 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
           if (liveUidSet.has(videoId)) return;
 
           let uploadDateStr = match ? extractTikTokUploadDate(match[1]) : null;
-          if (!uploadDateStr && v.created_at) {
+          // Kebijakan toleransi: jika tanggal upload TikTok sebelum campaign start atau tidak valid,
+          // samakan tanggalnya dengan tanggal PIC input (v.created_at) agar tetap masuk performa daily
+          if ((!uploadDateStr || (campaignStartStr && uploadDateStr < campaignStartStr)) && v.created_at) {
             uploadDateStr = toWIBDateStr(v.created_at);
           }
           if (!uploadDateStr) return;
