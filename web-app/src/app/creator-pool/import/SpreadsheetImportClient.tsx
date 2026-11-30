@@ -382,37 +382,43 @@ export default function SpreadsheetImportClient() {
       return;
     }
 
-    const usernames = filledRows.map(r => r.username);
-    const dbCreators = await verifySpreadsheetCreatorsAction(usernames);
-    const creatorMap = new Map((dbCreators || []).map((c: any) => [c.username.toLowerCase(), c]));
+    try {
+      const usernames = filledRows.map(r => r.username);
+      const dbCreators = await verifySpreadsheetCreatorsAction(usernames);
+      const creatorMap = new Map((dbCreators || []).map((c: any) => [c.username.toLowerCase(), c]));
 
-    filledRows = filledRows.map(r => {
-      const c = creatorMap.get(r.username.toLowerCase());
-      if (!c) {
-        return { ...r, status: 'baru', existingInfo: 'Belum terdaftar di database' };
-      }
+      filledRows = filledRows.map(r => {
+        const c = creatorMap.get(r.username.toLowerCase());
+        if (!c) {
+          return { ...r, status: 'baru', existingInfo: 'Belum terdaftar di database' };
+        }
+        
+        const updaterName = c.updater_name;
+        const adderName = c.adder_name;
+
+        const lastUpdate = updaterName ? `diupdate oleh ${updaterName}` : (adderName ? `diinput oleh ${adderName}` : 'Sistem');
+        const lastDate = c.last_updated_at || c.created_at;
+        const dateStr = lastDate ? new Date(lastDate).toLocaleDateString('id-ID') : '';
+
+        return { 
+          ...r, 
+          status: 'update', 
+          existingInfo: `Data Kreator ${lastUpdate} ${dateStr}`
+        };
+      });
+
+      setRows(rows.map(r => {
+        const f = filledRows.find(fr => fr.id === r.id);
+        return f ? f : r;
+      }));
       
-      const updaterName = c.updater_name;
-      const adderName = c.adder_name;
-
-      const lastUpdate = updaterName ? `diupdate oleh ${updaterName}` : (adderName ? `diinput oleh ${adderName}` : 'Sistem');
-      const lastDate = c.last_updated_at || c.created_at;
-      const dateStr = lastDate ? new Date(lastDate).toLocaleDateString() : '';
-
-      return { 
-        ...r, 
-        status: 'update', 
-        existingInfo: `Data Kreator ${lastUpdate} ${dateStr}`
-      };
-    });
-
-    setRows(rows.map(r => {
-      const f = filledRows.find(fr => fr.id === r.id);
-      return f ? f : r;
-    }));
-    
-    setIsVerifying(false);
-    setStep(2);
+      setStep(2);
+    } catch (err: any) {
+      console.error("Gagal verifikasi kreator:", err);
+      alert("Gagal melakukan verifikasi: " + (err?.message || "Terjadi kesalahan pada server"));
+    } finally {
+      setIsVerifying(false);
+    }
   };
 
   const handleImport = async () => {

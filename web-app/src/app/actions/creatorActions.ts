@@ -657,8 +657,8 @@ export async function verifySpreadsheetCreatorsAction(usernames: string[]) {
       p_add.nama as adder_name,
       p_upd.nama as updater_name
     FROM creators cr
-    LEFT JOIN profiles p_add ON cr.added_by = p_add.id
-    LEFT JOIN profiles p_upd ON cr.last_updated_by = p_upd.id
+    LEFT JOIN profiles p_add ON cr.added_by = p_add.id::text
+    LEFT JOIN profiles p_upd ON cr.last_updated_by = p_upd.id::text
     WHERE LOWER(cr.username) IN ${sqlInList(cleanUsernames)}
   `);
 
