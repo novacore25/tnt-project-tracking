@@ -287,15 +287,17 @@ export async function fetchDailyPerformancePageDataAction(campaignId: number) {
         ORDER BY tanggal ASC
       `).catch(() => []) as Promise<any[]>,
       db.execute(sql`
-        SELECT order_id, tanggal, gmv, quantity, price, creator_username, content_uid, content_type, product_id, order_status, is_refund, commission_rate
+        SELECT order_id, tanggal, gmv, quantity, price, creator_username, content_uid, content_type, product_id, order_status, is_refund, commission_rate, campaign_id, tiktok_campaign_id, attribution_type
         FROM sales
         WHERE campaign_id = ${campaignId}
+           OR (product_id IS NOT NULL AND product_id IN (SELECT product_id FROM skus WHERE campaign_id = ${campaignId} AND product_id IS NOT NULL))
         ORDER BY id DESC
       `).catch(() => []) as Promise<any[]>,
       db.execute(sql`
-        SELECT content_uid, post_time, content_type, creator_username, product_id, video_views, video_likes, duration_str, video_product_rpm
+        SELECT content_uid, post_time, content_type, creator_username, product_id, video_views, video_likes, duration_str, video_product_rpm, campaign_id, tiktok_campaign_id
         FROM organic_videos
         WHERE campaign_id = ${campaignId}
+           OR (product_id IS NOT NULL AND product_id IN (SELECT product_id FROM skus WHERE campaign_id = ${campaignId} AND product_id IS NOT NULL))
       `).catch(() => []) as Promise<any[]>,
       db.execute(sql`
         SELECT ls.id, ls.livestream_room_id, ls.start_time, ls.end_time, ls.creator_username, ls.duration_str, ls.live_views, ls.live_likes
@@ -457,7 +459,7 @@ export async function fetchPerformaPageFullDataAction(campaignId: number) {
         ORDER BY v.id ASC
       `).catch(() => []) as Promise<any[]>,
       db.execute(sql`
-        SELECT tanggal, gmv, quantity, creator_username, content_uid, content_type, product_id, campaign_id
+        SELECT tanggal, gmv, quantity, creator_username, content_uid, content_type, product_id, campaign_id, tiktok_campaign_id, attribution_type
         FROM sales
         WHERE campaign_id = ${campaignId}
            OR (product_id IS NOT NULL AND product_id IN (SELECT product_id FROM skus WHERE campaign_id = ${campaignId} AND product_id IS NOT NULL))
@@ -469,7 +471,7 @@ export async function fetchPerformaPageFullDataAction(campaignId: number) {
         WHERE ap.campaign_id = ${campaignId}
       `).catch(() => []) as Promise<any[]>,
       db.execute(sql`
-        SELECT content_uid, post_time, content_type, creator_username, video_views, video_likes, product_id, campaign_id
+        SELECT content_uid, post_time, content_type, creator_username, video_views, video_likes, product_id, campaign_id, tiktok_campaign_id
         FROM organic_videos
         WHERE campaign_id = ${campaignId}
            OR (product_id IS NOT NULL AND product_id IN (SELECT product_id FROM skus WHERE campaign_id = ${campaignId} AND product_id IS NOT NULL))

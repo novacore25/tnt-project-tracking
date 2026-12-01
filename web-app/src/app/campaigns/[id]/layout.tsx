@@ -249,7 +249,7 @@ function CampaignLayoutInner({ children }: { children: React.ReactNode }) {
                     <div className="space-y-2 col-span-2">
                       <label className="text-sm font-medium">TikTok Campaign IDs <span className="text-slate-400 font-normal">(Pisahkan dengan koma jika lebih dari satu)</span></label>
                       <input type="text" className="input font-mono" value={formData.tiktok_campaign_ids} onChange={e => setFormData({...formData, tiktok_campaign_ids: e.target.value})} placeholder="Contoh: 7584662142017324821, 7598383205545068296" />
-                      <p className="text-xs text-slate-500">ID ini digunakan untuk mendeteksi data penjualan secara otomatis pada saat upload file organik.</p>
+                      <p className="text-xs text-slate-500">Jika diisi, sistem memfilter data TikTok berdasarkan <b>Product ID + Campaign ID TikTok</b> (wajib diisi jika beberapa campaign memakai produk yang sama). Jika kosong, cukup menggunakan Product ID saja.</p>
                     </div>
                   </div>
                   <div className="border-t border-line pt-[16px] mt-[16px]">

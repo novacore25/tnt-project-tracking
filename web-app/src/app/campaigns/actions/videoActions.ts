@@ -2,6 +2,7 @@
 
 import { db, sqlInList } from '@/db';
 import { sql } from 'drizzle-orm';
+import { parseTikTokCampaignIds, matchesCampaignTikTokRow } from '@/utils/campaignFilter';
 
 export async function getInternalVideoData(campaignId: number, searchKeyword: string = '') {
   try {
@@ -44,7 +45,7 @@ export async function getInternalVideoData(campaignId: number, searchKeyword: st
       // Tanpa cabang SKU, semua organic video yang terhubung lewat product_id
       // akan hilang karena campaign_id-nya NULL.
       db.execute(sql`
-        SELECT content_uid, creator_username, product_id,
+        SELECT content_uid, creator_username, product_id, campaign_id, tiktok_campaign_id,
                video_views as views, video_likes as likes, post_time, content_type
         FROM organic_videos
         WHERE campaign_id = ${campaignId}
@@ -60,7 +61,7 @@ export async function getInternalVideoData(campaignId: number, searchKeyword: st
       // 4. Fetch Sales stats for this campaign
       // Filter ganda: campaign_id ATAU product_id yang terdaftar di skus.
       db.execute(sql`
-        SELECT content_uid, creator_username, product_id,
+        SELECT content_uid, creator_username, product_id, campaign_id, tiktok_campaign_id, attribution_type,
                bool_or(LOWER(COALESCE(content_type, '')) IN ('live', 'livestream') OR content_type ILIKE '%live%') as is_live,
                SUM(COALESCE(gmv, 0)) as gmv
         FROM sales
@@ -69,7 +70,7 @@ export async function getInternalVideoData(campaignId: number, searchKeyword: st
                 SELECT product_id FROM skus
                 WHERE campaign_id = ${campaignId} AND product_id IS NOT NULL
               ))
-        GROUP BY content_uid, creator_username, product_id
+        GROUP BY content_uid, creator_username, product_id, campaign_id, tiktok_campaign_id, attribution_type
       `).catch((err) => {
         console.error('getInternalVideoData: query sales gagal:', err);
         return [];
@@ -160,6 +161,17 @@ export async function getInternalVideoData(campaignId: number, searchKeyword: st
 
     // Build stats map by creator_username
     const videoStatsMap = new Map<string, any[]>();
+    const skuSet = new Set<string>(
+      (skusList || []).map((s: any) => String(s.product_id || '').trim()).filter(Boolean)
+    );
+    const tiktokCampaignIdSet = parseTikTokCampaignIds(campaignRows?.[0]?.tiktok_campaign_ids);
+
+    const filteredOrganicRows = (organicRows || []).filter((row: any) =>
+      matchesCampaignTikTokRow({ row, campaignId, skuSet, tiktokCampaignIdSet })
+    );
+    const filteredSalesRows = (salesRows || []).filter((row: any) =>
+      matchesCampaignTikTokRow({ row, campaignId, skuSet, tiktokCampaignIdSet })
+    );
 
     const isLiveContent = (t: unknown) => {
       const s = String(t || '').toLowerCase();
@@ -189,7 +201,7 @@ export async function getInternalVideoData(campaignId: number, searchKeyword: st
     // import). Baris yang sama bisa muncul berkali-kali untuk video yang sama.
     // Di sini di-dedup per content_uid dengan mengambil nilai TERBESAR
     // (snapshot terbaru), sama seperti PerformaClient.tsx:153-157.
-    (organicRows || []).forEach((row: any) => {
+    filteredOrganicRows.forEach((row: any) => {
       const uname = (row.creator_username || '').replace(/^@/, '').toLowerCase().trim();
       if (!uname) return;
       if (!videoStatsMap.has(uname)) videoStatsMap.set(uname, []);
@@ -218,7 +230,7 @@ export async function getInternalVideoData(campaignId: number, searchKeyword: st
     });
 
     // Process sales GMV
-    (salesRows || []).forEach((row: any) => {
+    filteredSalesRows.forEach((row: any) => {
       const uname = (row.creator_username || '').replace(/^@/, '').toLowerCase().trim();
       if (!uname) return;
       if (!videoStatsMap.has(uname)) videoStatsMap.set(uname, []);

@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { exportToCSV } from "@/utils/exportCsv";
 import { normalizeKurs } from "@/utils/computed";
+import { parseTikTokCampaignIds, matchesCampaignTikTokRow } from "@/utils/campaignFilter";
 import { formatDate } from "@/utils/formatters";
 import { useAuth } from "@/providers/AuthProvider";
 import { useCampaignFilter } from "@/providers/CampaignFilterProvider";
@@ -204,15 +205,26 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
         setMasterConcepts(sortedConcepts);
       }
 
-      const skuList = (res.skus || []).map((s: any) => s.product_id).filter(Boolean);
+      const skuList = (res.skus || []).map((s: any) => String(s.product_id || '').trim()).filter(Boolean);
       const campaignSkuIds = new Set((res.skus || []).map((s: any) => s.id).filter(Boolean));
       const currentHasSkus = skuList.length > 0;
       setHasSkus(currentHasSkus);
 
+      const skuSet = new Set<string>(skuList);
+      const tiktokCampaignIdSet = parseTikTokCampaignIds(res.campaign?.tiktok_campaign_ids);
+
       const ccData = res.campaignCreators || [];
-      const salesData = res.sales || [];
+      const rawSalesData = res.sales || [];
       const rawAdsData = res.ads || [];
-      const orgVidsData = res.organicVideos || [];
+      const rawOrgVidsData = res.organicVideos || [];
+
+      // Filter global: cocok product_id (jika punya SKU) + cocok tiktok_campaign_id (jika diinput di Campaign Settings)
+      const salesData = rawSalesData.filter((s: any) =>
+        matchesCampaignTikTokRow({ row: s, campaignId, skuSet, tiktokCampaignIdSet })
+      );
+      const orgVidsData = rawOrgVidsData.filter((v: any) =>
+        matchesCampaignTikTokRow({ row: v, campaignId, skuSet, tiktokCampaignIdSet })
+      );
 
       setLocalCreators(ccData);
 
@@ -263,7 +275,6 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
         }
       }
 
-      const skuSet = new Set<string>(skuList);
       const perfMap = new Map<string, any>();
 
       const getOrCreatePerf = (usernameLower: string) => {
@@ -286,16 +297,8 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
       let calcOrganicGmv = 0;
       let calcUnattributedGmv = 0;
 
-      // Sales Aggregation:
-      // Jika campaign punya SKU (currentHasSkus), wajib filter product_id yang cocok dengan SKU.
-      // Jika campaign TIDAK punya SKU (misal Thick & Thin Media / arsip / non-SKU campaign),
-      // maka seluruh baris penjualan yang memiliki campaign_id cocok langsung dihitung.
+      // Sales Aggregation (sudah terfilter global di atas lewat matchesCampaignTikTokRow)
       salesData.forEach((s: any) => {
-        if (currentHasSkus) {
-          if (!s.product_id || !skuSet.has(s.product_id)) return;
-        } else {
-          if (s.campaign_id && Number(s.campaign_id) !== Number(campaignId)) return;
-        }
         const rawU = (s.creator_username || '').toLowerCase();
         const u = aliasToPrimaryMap.get(rawU) || rawU;
         const gmv = Number(s.gmv || 0);
@@ -319,13 +322,8 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
         }
       });
 
-      const orgUidMap = new Map<string, { views: number; likes: number; creator: string; contentType: string }>();
+      const orgUidMap = new Map<string, { views: number; likes: number; creator: string; contentType: string; postTime?: any }>();
       (orgVidsData || []).forEach((v: any) => {
-        if (currentHasSkus) {
-          if (!v.product_id || !skuSet.has(v.product_id)) return;
-        } else {
-          if (v.campaign_id && Number(v.campaign_id) !== Number(campaignId)) return;
-        }
         const uid = v.content_uid;
         if (!uid) return;
 
@@ -364,7 +362,7 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
       // 2 Okt 2026). Tanpa ini, 654 livestream ikut terhitung sebagai video dan
       // card "Pencapaian Target Video" meleset - sudah dilaporkan ke brand.
       const liveUidSet = new Set<string>();
-      for (const ov of (orgVidsData || [])) {
+      for (const ov of rawOrgVidsData) {
         if (!ov?.content_uid) continue;
         const ct = String(ov.content_type || 'video').toLowerCase();
         if (ct === 'livestream' || ct === 'live') {
@@ -506,21 +504,11 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
       setInitialTotalOrganic(calcOrganicGmv);
       setInitialUnattributedGmv(calcUnattributedGmv);
 
-      const videoGmvData = currentHasSkus
-        ? salesData
-            .filter((s: any) => s.product_id && skuSet.has(s.product_id))
-            .map((s: any) => ({
-              creator_username: s.creator_username,
-              content_uid: s.content_uid,
-              content_type: s.content_type
-            }))
-        : salesData
-            .filter((s: any) => !s.campaign_id || Number(s.campaign_id) === Number(campaignId))
-            .map((s: any) => ({
-              creator_username: s.creator_username,
-              content_uid: s.content_uid,
-              content_type: s.content_type
-            }));
+      const videoGmvData = salesData.map((s: any) => ({
+        creator_username: s.creator_username,
+        content_uid: s.content_uid,
+        content_type: s.content_type
+      }));
 
       const latestAdsMap = new Map();
       if (rawAdsData) {

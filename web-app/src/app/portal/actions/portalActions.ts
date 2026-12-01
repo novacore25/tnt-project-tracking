@@ -4,6 +4,7 @@ import { db } from '@/db';
 import { sql } from 'drizzle-orm';
 import { cookies } from 'next/headers';
 import { normalizeKurs } from '@/utils/computed';
+import { parseTikTokCampaignIds, matchesCampaignTikTokRow } from '@/utils/campaignFilter';
 
 export async function loginPortal(campaignId: number, pin: string) {
   let [campaign] = await db.execute(sql`
@@ -425,7 +426,7 @@ export async function getPortalData(campaignId: number) {
 
     // 4. Sales Records
     db.execute(sql`
-      SELECT tanggal, gmv, quantity, creator_username, content_uid, content_type, product_id, sku_id
+      SELECT tanggal, gmv, quantity, creator_username, content_uid, content_type, product_id, sku_id, campaign_id, tiktok_campaign_id, attribution_type
       FROM sales
       WHERE campaign_id = ${campaignId}
          OR (product_id IS NOT NULL AND product_id IN (SELECT product_id FROM skus WHERE campaign_id = ${campaignId} AND product_id IS NOT NULL))
@@ -436,7 +437,7 @@ export async function getPortalData(campaignId: number) {
 
     // 5. Organic Videos
     db.execute(sql`
-      SELECT id, content_uid, post_time, content_type, creator_username, video_views, video_likes, product_id, raw_data, duration_str
+      SELECT id, content_uid, post_time, content_type, creator_username, video_views, video_likes, product_id, campaign_id, tiktok_campaign_id, raw_data, duration_str
       FROM organic_videos
       WHERE campaign_id = ${campaignId}
          OR (product_id IS NOT NULL AND product_id IN (SELECT product_id FROM skus WHERE campaign_id = ${campaignId} AND product_id IS NOT NULL))
@@ -613,6 +614,7 @@ export async function getPortalData(campaignId: number) {
   };
 
   // 2. Sales Aggregation (matching internal PerformaClient logic)
+  const tiktokCampaignIdSet = parseTikTokCampaignIds(campaign?.tiktok_campaign_ids);
   let calcOrganicGmv = 0;
   let calcUnattributedGmv = 0;
   let totalItemsSold = 0;
@@ -621,12 +623,8 @@ export async function getPortalData(campaignId: number) {
   const monthlyMap: Record<string, { gmvOrganic: number; gmvAds: number; videos: Set<string>; videoCreators: Set<string>; liveSessions: Set<string> }> = {};
 
   salesData.forEach((s: any) => {
+    if (!matchesCampaignTikTokRow({ row: s, campaignId, skuSet, tiktokCampaignIdSet })) return;
     const pidStr = String(s.product_id || '').trim();
-    if (hasSkus) {
-      if (!skuSet.has(pidStr)) return;
-    } else {
-      if (s.campaign_id && Number(s.campaign_id) !== Number(campaignId)) return;
-    }
 
       const rawU = (s.creator_username || '').toLowerCase().trim();
       const u = aliasToPrimaryMap.get(rawU) || rawU;
@@ -686,12 +684,7 @@ export async function getPortalData(campaignId: number) {
   const orgUidMap = new Map<string, { views: number; likes: number; creator: string; contentType: string; postTime: string }>();
 
   organicVideos.forEach((v: any) => {
-    const pidStr = String(v.product_id || '').trim();
-    if (hasSkus) {
-      if (!skuSet.has(pidStr)) return;
-    } else {
-      if (v.campaign_id && Number(v.campaign_id) !== Number(campaignId)) return;
-    }
+    if (!matchesCampaignTikTokRow({ row: v, campaignId, skuSet, tiktokCampaignIdSet })) return;
 
       const uid = v.content_uid ? String(v.content_uid).trim() : '';
       if (!uid) return;

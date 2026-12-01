@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useDatabaseStore } from "@/store/useDatabaseStore";
 import { fetchDailyPerformancePageDataAction } from "@/app/actions/campaignPageActions";
 import { normalizeKurs } from "@/utils/computed";
+import { parseTikTokCampaignIds, matchesCampaignTikTokRow } from "@/utils/campaignFilter";
 import TimelineTarget from "./TimelineTarget";
 import MonthlyPerformanceChart from "./MonthlyPerformanceChart";
 import { ChevronDown, ChevronRight, Video, Radio, ShoppingBag, ExternalLink, Search } from "lucide-react";
@@ -172,6 +173,7 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
 
       const skuSet = new Set((res.skus || []).map((s: any) => String(s.product_id || '').trim()).filter(Boolean));
       const hasSkus = skuSet.size > 0;
+      const tiktokCampaignIdSet = parseTikTokCampaignIds(campaignData.tiktok_campaign_ids);
 
       const skuNameMap = new Map<string, string>();
       (res.skus || []).forEach((s: any) => {
@@ -181,8 +183,14 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
       const allVideosFromCreators = res.campaignCreators || [];
       const allVideos = res.videos || [];
       const allAds = res.ads || [];
-      const allSales = res.sales || [];
-      const allOrganicVideos = res.organicVideos || [];
+      const rawAllSales = res.sales || [];
+      const rawAllOrganicVideos = res.organicVideos || [];
+      const allSales = rawAllSales.filter((s: any) =>
+        matchesCampaignTikTokRow({ row: s, campaignId, skuSet, tiktokCampaignIdSet })
+      );
+      const allOrganicVideos = rawAllOrganicVideos.filter((v: any) =>
+        matchesCampaignTikTokRow({ row: v, campaignId, skuSet, tiktokCampaignIdSet })
+      );
       const allLiveSessions = (res as any).liveSessions || [];
 
       // Catatan: `snapshotTierMap` pernah ada di sini tapi tidak pernah diisi,
@@ -227,12 +235,6 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
       allSales.forEach(s => {
         const u = (s.creator_username || '').toLowerCase().trim();
         if (approvedUsernameSet.size > 0 && !approvedUsernameSet.has(u)) return;
-        const rawPid = s.product_id ? String(s.product_id).trim() : '';
-        if (hasSkus) {
-          if (!rawPid || !skuSet.has(rawPid)) return;
-        } else {
-          if (s.campaign_id && Number(s.campaign_id) !== Number(campaignId)) return;
-        }
 
         const dateStr = toWIBDateStr(s.tanggal);
         if (!dateStr) return;
@@ -404,11 +406,6 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
       if (allOrganicVideos.length > 0) {
         allOrganicVideos.forEach(v => {
           const rawPid = v.product_id ? String(v.product_id).trim() : '';
-          if (hasSkus) {
-            if (!rawPid || !skuSet.has(rawPid)) return;
-          } else {
-            if (v.campaign_id && Number(v.campaign_id) !== Number(campaignId)) return;
-          }
           if (!v.content_uid) return;
           const uidStr = v.content_uid.toString().trim();
           const cType = (v.content_type || '').toLowerCase();
@@ -547,7 +544,7 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
 
       // Set UID livestream agar tidak salah dihitung sebagai VT
       const liveUidSet = new Set<string>();
-      allOrganicVideos.forEach(v => {
+      rawAllOrganicVideos.forEach((v: any) => {
         const cType = (v.content_type || '').toLowerCase();
         if (cType.includes('live') || cType.includes('livestream')) {
           if (v.content_uid) liveUidSet.add(String(v.content_uid).trim());

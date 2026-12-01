@@ -8,6 +8,7 @@ import Papa from "papaparse";
 import * as XLSX from "xlsx";
 import { useDatabaseStore } from "@/store/useDatabaseStore";
 import { syncUnmappedForProduct } from "@/lib/syncUnmapped";
+import { parseTikTokCampaignIds } from "@/utils/campaignFilter";
 import { 
   fetchImportMetadataAction, 
   insertCustomSkuAction, 
@@ -305,25 +306,32 @@ export default function OrganicImport({ mode = 'sales' }: { mode?: 'sales' | 'vi
     const isAwarenessFormat = detectedFormat === 'video';
     const isLiveFormat = detectedFormat === 'live';
 
-    // Buat Dictionary Mapping
-    const skuMapping: Record<string, number> = {};
+    // Buat Dictionary Mapping (mendukung multi-campaign pada 1 product_id via tiktok_campaign_ids)
+    const skuCandidatesMap: Record<string, Array<{ campaignId: number; skuId: number; namaProduk: string }>> = {};
     const skuNameMapping: Record<string, string> = {};
-    const skuIdMapping: Record<string, number> = {};
+    const campaignTikTokSets: Record<number, Set<string>> = {};
     const tiktokToCampaigns: Record<string, number[]> = {};
 
     const { skus: localSkus, campaigns: localCampaigns } = await fetchImportMetadataAction();
 
     localSkus.forEach(s => {
       if (s.product_id) {
-        skuMapping[s.product_id.toString()] = s.campaign_id;
-        skuNameMapping[s.product_id.toString()] = s.nama_produk;
-        skuIdMapping[s.product_id.toString()] = s.id;
+        const pidKey = s.product_id.toString().trim();
+        if (!skuCandidatesMap[pidKey]) skuCandidatesMap[pidKey] = [];
+        skuCandidatesMap[pidKey].push({
+          campaignId: s.campaign_id,
+          skuId: s.id,
+          namaProduk: s.nama_produk,
+        });
+        skuNameMapping[pidKey] = s.nama_produk;
       }
     });
 
     localCampaigns.forEach(c => {
-      if (c.tiktok_campaign_ids && c.tiktok_campaign_ids.length > 0) {
-        c.tiktok_campaign_ids.forEach((tid: string) => {
+      const tidSet = parseTikTokCampaignIds(c.tiktok_campaign_ids);
+      if (tidSet.size > 0) {
+        campaignTikTokSets[c.id] = tidSet;
+        tidSet.forEach((tid: string) => {
           if (!tiktokToCampaigns[tid]) tiktokToCampaigns[tid] = [];
           tiktokToCampaigns[tid].push(c.id);
         });
@@ -577,21 +585,40 @@ export default function OrganicImport({ mode = 'sales' }: { mode?: 'sales' | 'vi
         }
       }
 
-      // SMART ROUTING: Hierarchy 1: Product ID (Absolute Priority) -> Hierarchy 2: Campaign ID Fallback
-      let mappedCampaignId = null;
+      // SMART ROUTING (Aturan Global 1 Des 2026):
+      // 1. Jika product_id & tiktok_campaign_id keduanya cocok ke satu campaign -> pakai campaign itu (prioritas tertinggi).
+      // 2. Jika tidak cocok kombinasi, cek kecocokan langsung tiktok_campaign_id ke campaign yang menginputnya.
+      // 3. Jika campaign tidak menginput tiktok_campaign_ids (kosong), fallback pakai product_id saja.
+      let mappedCampaignId: number | null = null;
+      let mappedSkuId: number | undefined = undefined;
 
-      // Priority 1: SKU Match (Absolute Priority, tidak peduli tiktok_campaign_ids cocok atau tidak)
-      if (rawProductId && skuMapping[rawProductId]) {
-         mappedCampaignId = skuMapping[rawProductId];
+      const pidCandidates = rawProductId ? (skuCandidatesMap[rawProductId] || []) : [];
+
+      // Priority 1: Exact match product_id + tiktok_campaign_id
+      if (pidCandidates.length > 0 && tiktokCampaignId) {
+        const exactMatch = pidCandidates.find(cand => campaignTikTokSets[cand.campaignId]?.has(tiktokCampaignId));
+        if (exactMatch) {
+          mappedCampaignId = exactMatch.campaignId;
+          mappedSkuId = exactMatch.skuId;
+        }
       }
-      
-      // Priority 2: Fallback to TikTok Campaign ID if SKU is not mapped
-      if (!mappedCampaignId && tiktokCampaignId && tiktokToCampaigns[tiktokCampaignId]) {
-        const possibleCampaigns = tiktokToCampaigns[tiktokCampaignId];
-        if (possibleCampaigns.length === 1) {
-           mappedCampaignId = possibleCampaigns[0]; 
-        } else if (possibleCampaigns.length > 1) {
-           mappedCampaignId = possibleCampaigns[0];
+
+      // Priority 2: Kecocokan tiktok_campaign_id (jika produk belum didaftarkan di SKU campaign tersebut)
+      if (!mappedCampaignId && tiktokCampaignId && tiktokToCampaigns[tiktokCampaignId]?.length) {
+        mappedCampaignId = tiktokToCampaigns[tiktokCampaignId][0];
+        const skuMatch = pidCandidates.find(cand => cand.campaignId === mappedCampaignId);
+        if (skuMatch) mappedSkuId = skuMatch.skuId;
+      }
+
+      // Priority 3: Fallback product_id untuk campaign yang TIDAK mengisi tiktok_campaign_ids (atau baris tanpa tiktokCampaignId)
+      if (!mappedCampaignId && pidCandidates.length > 0) {
+        const noTikTokIdCandidate = pidCandidates.find(cand => !campaignTikTokSets[cand.campaignId]?.size);
+        if (noTikTokIdCandidate) {
+          mappedCampaignId = noTikTokIdCandidate.campaignId;
+          mappedSkuId = noTikTokIdCandidate.skuId;
+        } else if (!tiktokCampaignId) {
+          mappedCampaignId = pidCandidates[0].campaignId;
+          mappedSkuId = pidCandidates[0].skuId;
         }
       }
 
@@ -655,7 +682,7 @@ export default function OrganicImport({ mode = 'sales' }: { mode?: 'sales' | 'vi
         content_uid: contentUid || null,
         product_id: rawProductId || null,
         product_name: productName,
-        sku_id: rawProductId ? skuIdMapping[rawProductId] : undefined,
+        sku_id: mappedSkuId,
         tanggal: tanggal,
         price: price,
         quantity: quantity,
