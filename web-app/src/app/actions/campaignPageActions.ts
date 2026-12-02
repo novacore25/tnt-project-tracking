@@ -4,10 +4,43 @@ import { db } from '@/db';
 import { sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { requireCampaignAccess } from '@/lib/guards';
+import { parseTikTokCampaignIds } from '@/utils/campaignFilter';
 
 function sqlInList(items: any[]) {
   if (!items || items.length === 0) return sql`(NULL)`;
   return sql`(${sql.join(items.map(it => sql`${it}`), sql`, `)})`;
+}
+
+async function fetchCampaignTikTokFilterConfig(campaignId: number) {
+  const [campRows, skuRows] = await Promise.all([
+    db.execute(sql`SELECT tiktok_campaign_ids FROM campaigns WHERE id = ${campaignId} LIMIT 1`).catch(() => []) as Promise<any[]>,
+    db.execute(sql`SELECT product_id FROM skus WHERE campaign_id = ${campaignId} AND product_id IS NOT NULL`).catch(() => []) as Promise<any[]>
+  ]);
+  const tiktokIds = Array.from(parseTikTokCampaignIds(campRows?.[0]?.tiktok_campaign_ids));
+  const skuProductIds = Array.from(new Set(
+    (skuRows || []).map((r: any) => String(r.product_id || '').trim()).filter(Boolean)
+  ));
+  return { tiktokIds, skuProductIds };
+}
+
+function buildCampaignTikTokWhereSql(
+  alias: string,
+  campaignId: number,
+  config: { tiktokIds: string[]; skuProductIds: string[] },
+  allowBufferTransition = false
+) {
+  const col = (name: string) => sql.raw(`${alias}.${name}`);
+  const baseCond = config.skuProductIds.length > 0
+    ? sql`${col('product_id')} IS NOT NULL AND TRIM(${col('product_id')}) IN ${sqlInList(config.skuProductIds)}`
+    : sql`${col('campaign_id')} = ${campaignId}`;
+  const fullCond = config.tiktokIds.length > 0
+    ? sql`(${baseCond} AND TRIM(COALESCE(${col('tiktok_campaign_id')}, '')) IN ${sqlInList(config.tiktokIds)})`
+    : baseCond;
+
+  if (allowBufferTransition) {
+    return sql`((${col('attribution_type')} = 'BUFFER_TRANSISI' AND ${col('campaign_id')} = ${campaignId}) OR ${fullCond})`;
+  }
+  return fullCond;
 }
 
 // ============================================================
@@ -87,6 +120,10 @@ export async function deleteCampaignConceptAction(id: number) {
 // ============================================================
 export async function fetchLivePageDataAction(campaignId: number, requireClientApproval: boolean = false) {
   try {
+    const filterConfig = await fetchCampaignTikTokFilterConfig(campaignId);
+    const ovWhere = buildCampaignTikTokWhereSql('ov', campaignId, filterConfig);
+    const salesWhere = buildCampaignTikTokWhereSql('s', campaignId, filterConfig, true);
+
     const [ccList, liveSessionsRows, organicLiveRows, salesRows] = await Promise.all([
       db.execute(sql`
         SELECT 
@@ -129,18 +166,18 @@ export async function fetchLivePageDataAction(campaignId: number, requireClientA
           COALESCE(ov.video_views, 0) as video_views,
           COALESCE(ov.video_likes, 0) as video_likes
         FROM organic_videos ov
-        WHERE ov.campaign_id = ${campaignId}
+        WHERE ${ovWhere}
           AND (ov.content_type ILIKE '%live%' OR ov.content_type ILIKE '%livestream%')
       `).catch(() => []) as Promise<any[]>,
       db.execute(sql`
         SELECT 
-          content_uid,
-          SUM(COALESCE(gmv, 0)) as gmv,
-          SUM(COALESCE(quantity, 1)) as orders
-        FROM sales
-        WHERE campaign_id = ${campaignId}
-          AND (content_type ILIKE '%live%' OR content_type ILIKE '%livestream%')
-        GROUP BY content_uid
+          s.content_uid,
+          SUM(COALESCE(s.gmv, 0)) as gmv,
+          SUM(COALESCE(s.quantity, 1)) as orders
+        FROM sales s
+        WHERE ${salesWhere}
+          AND (s.content_type ILIKE '%live%' OR s.content_type ILIKE '%livestream%')
+        GROUP BY s.content_uid
       `).catch(() => []) as Promise<any[]>
     ]);
 
@@ -1632,24 +1669,22 @@ export async function commitBulkImportVideosAction(
 // ============================================================
 export async function fetchCampaignCreatorCountsAction(campaignId: number) {
   try {
+    const filterConfig = await fetchCampaignTikTokFilterConfig(campaignId);
+    const ovWhere = buildCampaignTikTokWhereSql('ov', campaignId, filterConfig);
+    const salesWhere = buildCampaignTikTokWhereSql('s', campaignId, filterConfig, true);
+
     const rows = await db.execute(sql`
       WITH active_usernames AS (
-        SELECT DISTINCT LOWER(creator_username) as uname
-        FROM organic_videos
-        WHERE campaign_id = ${campaignId}
-           OR (product_id IS NOT NULL AND product_id IN (
-             SELECT product_id FROM skus WHERE campaign_id = ${campaignId} AND product_id IS NOT NULL
-           ))
+        SELECT DISTINCT LOWER(ov.creator_username) as uname
+        FROM organic_videos ov
+        WHERE ${ovWhere}
+          AND ov.creator_username IS NOT NULL
         UNION
-        SELECT DISTINCT LOWER(creator_username) as uname
-        FROM sales
-        WHERE content_uid IS NOT NULL AND content_uid != ''
-          AND (
-            campaign_id = ${campaignId}
-            OR (product_id IS NOT NULL AND product_id IN (
-              SELECT product_id FROM skus WHERE campaign_id = ${campaignId} AND product_id IS NOT NULL
-            ))
-          )
+        SELECT DISTINCT LOWER(s.creator_username) as uname
+        FROM sales s
+        WHERE s.content_uid IS NOT NULL AND s.content_uid != ''
+          AND s.creator_username IS NOT NULL
+          AND ${salesWhere}
       ),
       active_video_ccs AS (
         SELECT DISTINCT v.campaign_creator_id as id
@@ -1798,7 +1833,9 @@ export async function mergeCampaignCreatorsAction(survivingId: number, otherIds:
 
 export async function fetchOrgVideoUsernamesAction(campaignId: number) {
   try {
-    const data = await db.execute(sql`SELECT DISTINCT creator_username FROM organic_videos WHERE campaign_id = ${campaignId} AND creator_username IS NOT NULL`) as any[];
+    const filterConfig = await fetchCampaignTikTokFilterConfig(campaignId);
+    const ovWhere = buildCampaignTikTokWhereSql('ov', campaignId, filterConfig);
+    const data = await db.execute(sql`SELECT DISTINCT ov.creator_username FROM organic_videos ov WHERE ${ovWhere} AND ov.creator_username IS NOT NULL`) as any[];
     return { success: true, data: (data || []).map((r: any) => r.creator_username?.toLowerCase()).filter(Boolean) };
   } catch (err: any) {
     return { success: false, data: [], error: err.message };
@@ -1807,7 +1844,9 @@ export async function fetchOrgVideoUsernamesAction(campaignId: number) {
 
 export async function fetchSalesVideoUsernamesAction(campaignId: number) {
   try {
-    const data = await db.execute(sql`SELECT DISTINCT creator_username FROM sales WHERE campaign_id = ${campaignId} AND content_uid IS NOT NULL AND creator_username IS NOT NULL`) as any[];
+    const filterConfig = await fetchCampaignTikTokFilterConfig(campaignId);
+    const salesWhere = buildCampaignTikTokWhereSql('s', campaignId, filterConfig, true);
+    const data = await db.execute(sql`SELECT DISTINCT s.creator_username FROM sales s WHERE ${salesWhere} AND s.content_uid IS NOT NULL AND s.creator_username IS NOT NULL`) as any[];
     return { success: true, data: (data || []).map((r: any) => r.creator_username?.toLowerCase()).filter(Boolean) };
   } catch (err: any) {
     return { success: false, data: [], error: err.message };
@@ -1845,26 +1884,34 @@ export async function fetchSalesByCreatorUsernamesAction(campaignId: number, cre
     ));
     if (cleanUsernames.length === 0) return { success: true, data: [] };
 
+    const filterConfig = await fetchCampaignTikTokFilterConfig(campaignId);
+    const effectiveConfig = {
+      tiktokIds: filterConfig.tiktokIds,
+      skuProductIds: filterConfig.skuProductIds.length > 0 ? filterConfig.skuProductIds : skuProductIds
+    };
+    const salesWhere = buildCampaignTikTokWhereSql('s', campaignId, effectiveConfig, true);
+    const ovWhere = buildCampaignTikTokWhereSql('ov', campaignId, effectiveConfig);
+
     const data = await db.execute(sql`
       SELECT DISTINCT content_uid, creator_username, product_id
       FROM (
-        SELECT content_uid, creator_username, product_id
-        FROM sales
-        WHERE (campaign_id = ${campaignId} OR (product_id IS NOT NULL AND product_id IN ${sqlInList(skuProductIds)}))
-          AND LOWER(REPLACE(creator_username, '@', '')) IN ${sqlInList(cleanUsernames)}
-          AND content_uid IS NOT NULL
-          AND content_uid != ''
-          AND content_uid != '-'
-          AND LOWER(COALESCE(content_type, '')) NOT IN ('live', 'livestream')
+        SELECT s.content_uid, s.creator_username, s.product_id
+        FROM sales s
+        WHERE ${salesWhere}
+          AND LOWER(REPLACE(s.creator_username, '@', '')) IN ${sqlInList(cleanUsernames)}
+          AND s.content_uid IS NOT NULL
+          AND s.content_uid != ''
+          AND s.content_uid != '-'
+          AND LOWER(COALESCE(s.content_type, '')) NOT IN ('live', 'livestream')
         UNION ALL
-        SELECT content_uid, creator_username, product_id
-        FROM organic_videos
-        WHERE (campaign_id = ${campaignId} OR (product_id IS NOT NULL AND product_id IN ${sqlInList(skuProductIds)}))
-          AND LOWER(REPLACE(creator_username, '@', '')) IN ${sqlInList(cleanUsernames)}
-          AND content_uid IS NOT NULL
-          AND content_uid != ''
-          AND content_uid != '-'
-          AND LOWER(COALESCE(content_type, '')) NOT IN ('live', 'livestream')
+        SELECT ov.content_uid, ov.creator_username, ov.product_id
+        FROM organic_videos ov
+        WHERE ${ovWhere}
+          AND LOWER(REPLACE(ov.creator_username, '@', '')) IN ${sqlInList(cleanUsernames)}
+          AND ov.content_uid IS NOT NULL
+          AND ov.content_uid != ''
+          AND ov.content_uid != '-'
+          AND LOWER(COALESCE(ov.content_type, '')) NOT IN ('live', 'livestream')
       ) combined
     `) as any[];
     return { success: true, data: data || [] };
@@ -1880,6 +1927,61 @@ export async function fetchStaffProfilesAction() {
   } catch (err: any) {
     return { success: false, data: [], error: err.message };
   }
+}
+
+function buildActiveContentConditionSql(
+  campaignId: number,
+  filterConfig: { tiktokIds: string[]; skuProductIds: string[] },
+  mode: 'active' | 'inactive'
+) {
+  const ovWhere = buildCampaignTikTokWhereSql('ov', campaignId, filterConfig);
+  const salesWhere = buildCampaignTikTokWhereSql('s', campaignId, filterConfig, true);
+
+  if (mode === 'active') {
+    return sql`(
+      EXISTS (
+        SELECT 1 FROM videos v 
+        WHERE v.campaign_creator_id = cc.id 
+          AND (
+            (v.link_video IS NOT NULL AND v.link_video != '') 
+            OR (v.content_uid IS NOT NULL AND v.content_uid != '')
+          )
+      )
+      OR LOWER(c.username) IN (
+        SELECT DISTINCT LOWER(ov.creator_username) 
+        FROM organic_videos ov 
+        WHERE ${ovWhere} AND ov.creator_username IS NOT NULL
+      )
+      OR LOWER(c.username) IN (
+        SELECT DISTINCT LOWER(s.creator_username) 
+        FROM sales s 
+        WHERE ${salesWhere}
+          AND s.content_uid IS NOT NULL AND s.content_uid != '' AND s.creator_username IS NOT NULL
+      )
+    )`;
+  }
+
+  return sql`(
+    NOT EXISTS (
+      SELECT 1 FROM videos v 
+      WHERE v.campaign_creator_id = cc.id 
+        AND (
+          (v.link_video IS NOT NULL AND v.link_video != '') 
+          OR (v.content_uid IS NOT NULL AND v.content_uid != '')
+        )
+    )
+    AND LOWER(c.username) NOT IN (
+      SELECT DISTINCT LOWER(ov.creator_username) 
+      FROM organic_videos ov 
+      WHERE ${ovWhere} AND ov.creator_username IS NOT NULL
+    )
+    AND LOWER(c.username) NOT IN (
+      SELECT DISTINCT LOWER(s.creator_username) 
+      FROM sales s 
+      WHERE ${salesWhere}
+        AND s.content_uid IS NOT NULL AND s.content_uid != '' AND s.creator_username IS NOT NULL
+    )
+  )`;
 }
 
 // ============================================================
@@ -1941,7 +2043,12 @@ export async function fetchListingPagePaginatedAction(params: {
       (cc.notes_client IS NOT NULL AND cc.notes_client != '')
     )`);
   }
-  if (pendingWithVideoFilter) {
+  const needsTikTokFilter = Boolean(pendingWithVideoFilter || unattributedFilter || activeContentFilter === 'active' || activeContentFilter === 'inactive');
+  const filterConfig = needsTikTokFilter ? await fetchCampaignTikTokFilterConfig(campaignId) : null;
+
+  if (pendingWithVideoFilter && filterConfig) {
+    const ovWhere = buildCampaignTikTokWhereSql('ov', campaignId, filterConfig);
+    const salesWhere = buildCampaignTikTokWhereSql('s', campaignId, filterConfig, true);
     conditions.push(sql`(
       cc.approval != 'approved' AND (
         EXISTS (
@@ -1952,12 +2059,12 @@ export async function fetchListingPagePaginatedAction(params: {
         )
         OR EXISTS (
           SELECT 1 FROM organic_videos ov 
-          WHERE ov.campaign_id = cc.campaign_id 
+          WHERE ${ovWhere}
             AND LOWER(ov.creator_username) = LOWER(c.username)
         )
         OR EXISTS (
           SELECT 1 FROM sales s 
-          WHERE s.campaign_id = cc.campaign_id 
+          WHERE ${salesWhere}
             AND LOWER(s.creator_username) = LOWER(c.username) 
             AND s.content_uid IS NOT NULL 
             AND s.content_uid != ''
@@ -1965,62 +2072,21 @@ export async function fetchListingPagePaginatedAction(params: {
       )
     )`);
   }
-  if (unattributedFilter) {
+  if (unattributedFilter && filterConfig) {
+    const salesWhere = buildCampaignTikTokWhereSql('s', campaignId, filterConfig, true);
     conditions.push(sql`(
       cc.approval != 'approved' AND (
         EXISTS (
           SELECT 1 FROM sales s 
-          WHERE s.campaign_id = cc.campaign_id 
+          WHERE ${salesWhere}
             AND LOWER(s.creator_username) = LOWER(c.username) 
             AND s.gmv > 0
         )
       )
     )`);
   }
-  if (activeContentFilter === 'active') {
-    conditions.push(sql`(
-      EXISTS (
-        SELECT 1 FROM videos v 
-        WHERE v.campaign_creator_id = cc.id 
-          AND (
-            (v.link_video IS NOT NULL AND v.link_video != '') 
-            OR (v.content_uid IS NOT NULL AND v.content_uid != '')
-          )
-      )
-      OR LOWER(c.username) IN (
-        SELECT DISTINCT LOWER(ov.creator_username) 
-        FROM organic_videos ov 
-        WHERE ov.campaign_id = ${campaignId}
-      )
-      OR LOWER(c.username) IN (
-        SELECT DISTINCT LOWER(s.creator_username) 
-        FROM sales s 
-        WHERE s.campaign_id = ${campaignId} 
-          AND s.content_uid IS NOT NULL AND s.content_uid != ''
-      )
-    )`);
-  } else if (activeContentFilter === 'inactive') {
-    conditions.push(sql`(
-      NOT EXISTS (
-        SELECT 1 FROM videos v 
-        WHERE v.campaign_creator_id = cc.id 
-          AND (
-            (v.link_video IS NOT NULL AND v.link_video != '') 
-            OR (v.content_uid IS NOT NULL AND v.content_uid != '')
-          )
-      )
-      AND LOWER(c.username) NOT IN (
-        SELECT DISTINCT LOWER(ov.creator_username) 
-        FROM organic_videos ov 
-        WHERE ov.campaign_id = ${campaignId}
-      )
-      AND LOWER(c.username) NOT IN (
-        SELECT DISTINCT LOWER(s.creator_username) 
-        FROM sales s 
-        WHERE s.campaign_id = ${campaignId} 
-          AND s.content_uid IS NOT NULL AND s.content_uid != ''
-      )
-    )`);
+  if ((activeContentFilter === 'active' || activeContentFilter === 'inactive') && filterConfig) {
+    conditions.push(buildActiveContentConditionSql(campaignId, filterConfig, activeContentFilter));
   }
 
   const whereClause = sql`WHERE ${sql.join(conditions, sql` AND `)}`;
@@ -2236,50 +2302,9 @@ export async function fetchExportCampaignCreatorsAction(
       sql`cc.approval IN ${sqlInList(statuses)}`
     ];
 
-    if (activeContentFilter === 'active') {
-      conditions.push(sql`(
-        EXISTS (
-          SELECT 1 FROM videos v 
-          WHERE v.campaign_creator_id = cc.id 
-            AND (
-              (v.link_video IS NOT NULL AND v.link_video != '') 
-              OR (v.content_uid IS NOT NULL AND v.content_uid != '')
-            )
-        )
-        OR LOWER(c.username) IN (
-          SELECT DISTINCT LOWER(ov.creator_username) 
-          FROM organic_videos ov 
-          WHERE ov.campaign_id = ${campaignId}
-        )
-        OR LOWER(c.username) IN (
-          SELECT DISTINCT LOWER(s.creator_username) 
-          FROM sales s 
-          WHERE s.campaign_id = ${campaignId} 
-            AND s.content_uid IS NOT NULL AND s.content_uid != ''
-        )
-      )`);
-    } else if (activeContentFilter === 'inactive') {
-      conditions.push(sql`(
-        NOT EXISTS (
-          SELECT 1 FROM videos v 
-          WHERE v.campaign_creator_id = cc.id 
-            AND (
-              (v.link_video IS NOT NULL AND v.link_video != '') 
-              OR (v.content_uid IS NOT NULL AND v.content_uid != '')
-            )
-        )
-        AND LOWER(c.username) NOT IN (
-          SELECT DISTINCT LOWER(ov.creator_username) 
-          FROM organic_videos ov 
-          WHERE ov.campaign_id = ${campaignId}
-        )
-        AND LOWER(c.username) NOT IN (
-          SELECT DISTINCT LOWER(s.creator_username) 
-          FROM sales s 
-          WHERE s.campaign_id = ${campaignId} 
-            AND s.content_uid IS NOT NULL AND s.content_uid != ''
-        )
-      )`);
+    if (activeContentFilter === 'active' || activeContentFilter === 'inactive') {
+      const filterConfig = await fetchCampaignTikTokFilterConfig(campaignId);
+      conditions.push(buildActiveContentConditionSql(campaignId, filterConfig, activeContentFilter));
     }
 
     const whereClause = sql`WHERE ${sql.join(conditions, sql` AND `)}`;

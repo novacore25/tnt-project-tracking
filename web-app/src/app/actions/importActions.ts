@@ -132,7 +132,8 @@ export async function executeSalesImportChunkAction(salesRows: any[], videoRows:
           if (!v.content_uid) continue;
           const cUid = String(v.content_uid).trim();
           const pId = v.product_id ? String(v.product_id).trim() : '';
-          const key = `${cUid}:::${pId}`;
+          const ttCid = v.tiktok_campaign_id ? String(v.tiktok_campaign_id).trim() : '';
+          const key = `${cUid}:::${pId}:::${ttCid}`;
           const existing = dedupedVideos.get(key);
           if (existing) {
             existing.video_views = Math.max(Number(existing.video_views) || 0, Number(v.video_views) || 0);
@@ -144,13 +145,18 @@ export async function executeSalesImportChunkAction(salesRows: any[], videoRows:
             }
             if (v.duration_str && !existing.duration_str) existing.duration_str = v.duration_str;
             if (v.content_type && !existing.content_type) existing.content_type = v.content_type;
-            if (v.tiktok_campaign_id && !existing.tiktok_campaign_id) existing.tiktok_campaign_id = v.tiktok_campaign_id;
+            if (ttCid && !existing.tiktok_campaign_id) existing.tiktok_campaign_id = ttCid;
             if (v.tanggal && (!existing.tanggal || new Date(v.tanggal) > new Date(existing.tanggal))) {
               existing.tanggal = v.tanggal;
             }
             existing.raw_data = { ...(existing.raw_data || {}), ...(v.raw_data || {}) };
           } else {
-            dedupedVideos.set(key, { ...v, content_uid: cUid, product_id: pId || null });
+            dedupedVideos.set(key, {
+              ...v,
+              content_uid: cUid,
+              product_id: pId || null,
+              tiktok_campaign_id: ttCid || null,
+            });
           }
         }
 
@@ -205,7 +211,7 @@ export async function executeSalesImportChunkAction(salesRows: any[], videoRows:
               video_views, video_likes, duration_str, video_product_rpm, content_type,
               tiktok_campaign_id, raw_data
             ) VALUES ${sql.join(videoTuples, sql`, `)}
-            ON CONFLICT (content_uid, product_id) DO UPDATE SET
+            ON CONFLICT (content_uid, product_id, tiktok_campaign_id) DO UPDATE SET
               campaign_id = COALESCE(EXCLUDED.campaign_id, organic_videos.campaign_id),
               creator_username = CASE WHEN EXCLUDED.creator_username <> 'unknown' THEN EXCLUDED.creator_username ELSE organic_videos.creator_username END,
               post_time = EXCLUDED.post_time,
@@ -316,26 +322,64 @@ export async function executeSalesImportChunkAction(salesRows: any[], videoRows:
       }
 
       // 5. Auto Populate Videos table if isVideoMode
+      // Filter berdasarkan (campaign_id, content_uid) per campaign dan wajib punya sku_id terdaftar
+      // jika campaign tersebut sudah mendaftarkan SKU di menu Produk.
       if (isVideoMode && videoRows.length > 0) {
-        const uniqueVideos = Array.from(new Set(videoRows.map(p => p.content_uid).filter(Boolean)));
-        if (uniqueVideos.length > 0) {
-          try {
-            const existingVidsRes = await tx.execute(sql`
-              SELECT content_uid FROM videos WHERE content_uid IN (${sql.join(uniqueVideos.map(u => sql`${u}`), sql`, `)})
-            `);
-            const existingSet = new Set((existingVidsRes as any[]).map(v => v.content_uid));
-            const toInsertUids = uniqueVideos.filter(uid => !existingSet.has(uid));
+        const candidateRows = videoRows.filter(p => p.content_uid && p.campaign_id && p.creator_username);
+        const campIds = Array.from(new Set(candidateRows.map(p => Number(p.campaign_id)).filter(n => !isNaN(n) && n > 0)));
+        const uniqueVideos = Array.from(new Set(candidateRows.map(p => String(p.content_uid).trim()).filter(Boolean)));
 
-            for (const vUid of toInsertUids) {
-              const matchingRows = videoRows.filter(p => p.content_uid === vUid && p.campaign_id && p.creator_username);
-              if (matchingRows.length === 0) continue;
-              const firstRow = matchingRows[0];
+        if (campIds.length > 0 && uniqueVideos.length > 0) {
+          try {
+            const [skuCampRes, existingVidsRes] = await Promise.all([
+              tx.execute(sql`
+                SELECT DISTINCT campaign_id FROM skus
+                WHERE campaign_id IN (${sql.join(campIds.map(id => sql`${id}`), sql`, `)})
+                  AND product_id IS NOT NULL
+              `),
+              tx.execute(sql`
+                SELECT cc.campaign_id, COALESCE(v.content_uid, substring(v.link_video from '/video/(\d+)')) AS uid
+                FROM videos v
+                JOIN campaign_creators cc ON cc.id = v.campaign_creator_id
+                WHERE cc.campaign_id IN (${sql.join(campIds.map(id => sql`${id}`), sql`, `)})
+                  AND (
+                    v.content_uid IN (${sql.join(uniqueVideos.map(u => sql`${u}`), sql`, `)})
+                    OR substring(v.link_video from '/video/(\d+)') IN (${sql.join(uniqueVideos.map(u => sql`${u}`), sql`, `)})
+                  )
+              `)
+            ]);
+
+            const campaignsWithSkus = new Set((skuCampRes as any[]).map(r => Number(r.campaign_id)));
+            const existingPairSet = new Set(
+              (existingVidsRes as any[]).map(v => `${Number(v.campaign_id)}:::${String(v.uid || '').trim()}`)
+            );
+
+            // Kelompokkan berdasarkan (campaign_id, content_uid) agar 1 video di 2 campaign berbeda tidak saling blokir
+            const pairRowsMap = new Map<string, any[]>();
+            for (const row of candidateRows) {
+              const campId = Number(row.campaign_id);
+              const vUid = String(row.content_uid).trim();
+              if (campaignsWithSkus.has(campId) && !(typeof row.sku_id === 'number' && !isNaN(row.sku_id))) {
+                // Skip produk yang belum terdaftar di SKU campaign tersebut agar tidak bocor sebagai sku_id = NULL
+                continue;
+              }
+              const pairKey = `${campId}:::${vUid}`;
+              if (existingPairSet.has(pairKey)) continue;
+              if (!pairRowsMap.has(pairKey)) pairRowsMap.set(pairKey, []);
+              pairRowsMap.get(pairKey)!.push(row);
+            }
+
+            for (const [pairKey, matchingRows] of pairRowsMap.entries()) {
+              if (existingPairSet.has(pairKey) || matchingRows.length === 0) continue;
+              const firstRow = matchingRows.find(r => typeof r.sku_id === 'number' && !isNaN(r.sku_id)) || matchingRows[0];
+              const campId = Number(firstRow.campaign_id);
+              const vUid = String(firstRow.content_uid).trim();
               const uname = firstRow.creator_username.toLowerCase().trim();
 
               const ccRes = await tx.execute(sql`
                 SELECT cc.id FROM campaign_creators cc
                 JOIN creators c ON cc.creator_id = c.id
-                WHERE cc.campaign_id = ${firstRow.campaign_id} 
+                WHERE cc.campaign_id = ${campId}
                   AND LOWER(c.username) = ${uname}
                   AND LOWER(cc.approval) IN ('approved', 'alternate')
                 LIMIT 1
@@ -374,6 +418,7 @@ export async function executeSalesImportChunkAction(salesRows: any[], videoRows:
                   ${vidDate}
                 )
               `);
+              existingPairSet.add(pairKey);
             }
           } catch (vidErr: any) {
             console.warn('Auto-populate videos warning (non-fatal):', vidErr?.message || vidErr);

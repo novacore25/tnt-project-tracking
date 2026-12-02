@@ -717,6 +717,9 @@ export async function getPortalData(campaignId: number) {
   // Uid video organik (bukan live). Dasar untuk hitungan video approved
   // setelah video manual ikut ditambahkan di blok 3b.
   const calcApprovedOrgVideoUids = new Set<string>();
+  const allPendingVideoIds = new Set<string>();
+  // Username kreator pending yang punya minimal satu video pending.
+  const pendingCreatorsWithVideoUids = new Set<string>();
 
   for (const [uid, v] of orgUidMap.entries()) {
     const isLive = v.contentType === 'livestream' || v.contentType === 'live';
@@ -764,7 +767,10 @@ export async function getPortalData(campaignId: number) {
         }
       }
     } else if (isPending) {
-      if (isLive) {
+      if (!isLive) {
+        allPendingVideoIds.add(uid);
+        if (mappedCreator) pendingCreatorsWithVideoUids.add(mappedCreator);
+      } else {
         calcUniqueLivestreams++;
       }
     }
@@ -786,9 +792,6 @@ export async function getPortalData(campaignId: number) {
   //         belum masuk approved (supaya tidak dobel hitung)
   const campaignSkuIds = new Set<number>(skusData.map((sk: any) => Number(sk.id)));
   const allApprovedVideoIds = new Set<string>(calcApprovedOrgVideoUids);
-  const allPendingVideoIds = new Set<string>();
-  // Username kreator pending yang punya minimal satu video pending.
-  const pendingCreatorsWithVideoUids = new Set<string>();
   // Uid dari tabel `videos` yang ternyata LIVESTREAM. Dihitung sebagai live,
   // bukan video (keputusan owner 2 Okt 2026).
   const manualLiveUids = new Set<string>();
@@ -866,6 +869,10 @@ export async function getPortalData(campaignId: number) {
       }
       if (perf) perf.video_uids.add(id);
     }
+  }
+
+  for (const id of allApprovedVideoIds) {
+    allPendingVideoIds.delete(id);
   }
 
   // 4. Ads Aggregation (deduplicated by latest ad_id, matching internal PerformaClient)

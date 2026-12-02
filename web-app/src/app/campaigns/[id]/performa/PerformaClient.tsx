@@ -319,6 +319,14 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
           }
         } else {
           calcUnattributedGmv += gmv;
+          if (s.content_uid && (pendingUsernames.has(rawU) || pendingUsernames.has(u))) {
+            const perf = getOrCreatePerf(u);
+            if (cType === 'livestream' || cType === 'live') {
+              perf.live_uids.add(s.content_uid);
+            } else {
+              perf.video_uids.add(s.content_uid);
+            }
+          }
         }
       });
 
@@ -416,8 +424,16 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
         } else if (isPending) {
           if (!isLive) {
             allPendingVideoIds.add(uid);
+            if (mappedCreator) {
+              const perf = getOrCreatePerf(mappedCreator);
+              perf.video_uids.add(uid);
+            }
           } else {
             allUniqueLiveIds.add(uid);
+            if (mappedCreator) {
+              const perf = getOrCreatePerf(mappedCreator);
+              perf.live_uids.add(uid);
+            }
           }
         }
       }
@@ -618,12 +634,15 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
 
         dbVideos.forEach((v: any) => {
           if (!v.content_uid && v.link_video && /drive\.google\.com|docs\.google\.com/i.test(v.link_video)) return;
-          const id = v.content_uid 
-            ? String(v.content_uid).trim()
-            : (v.link_video ? (v.link_video.match(/video\/(\d+)/)?.[1] || v.link_video) : null);
-          if (id) {
-              uniqueVideoIds.set(id, v.vt_approval || 'approved');
+          const match = String(v.link_video || '').match(/\/video\/(\d+)/);
+          const rawVidId = match ? match[1] : (v.content_uid ? String(v.content_uid).trim() : null);
+          const id = rawVidId || (v.link_video ? String(v.link_video).trim() : null);
+          if (!id) return;
+          if (liveUidSet.has(id)) {
+            uniqueLiveIds.add(id);
+            return;
           }
+          uniqueVideoIds.set(id, v.vt_approval || 'approved');
         });
 
         // Also include tracked videos from TikTok reports & sales
@@ -1055,16 +1074,16 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
   creatorStats.forEach(c => {
     fbViews += c.videoViews || 0;
     fbLikes += c.videoLikes || 0;
-    fbVideos += c.totalVt || 0;
+    const appVt = c.approvedVtCount ?? (c.approval === 'pending' ? 0 : (c.totalVt || 0));
+    fbVideos += appVt;
     fbLivestreams += c.totalLive || 0;
     fbOrganic += c.gmvOrganic || 0;
     fbAds += c.gmvAds || 0;
     fbAllGmv += c.totalGmv || 0;
-    if (c.totalVt > 0) fbWithVideo++;
+    if (appVt > 0) fbWithVideo++;
     if (c.totalLive > 0) fbWithLive++;
     
-    // Fallback if these don't exist
-    fbApprovedVideos += c.approvedVtCount || c.totalVt || 0;
+    fbApprovedVideos += appVt;
     fbPendingVideos += c.pendingVtCount || 0;
     if ((c.pendingVtCount || 0) > 0) pendingCreatorsWithVideosCount++;
     if (c.approval === 'approved') fbApprovedCreators++;

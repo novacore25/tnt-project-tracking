@@ -3,6 +3,7 @@
 import { db } from '@/db';
 import { sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
+import { parseTikTokCampaignIds } from '@/utils/campaignFilter';
 
 /**
  * Synchronize unmapped sales and organic videos for a specific product ID into a campaign.
@@ -16,14 +17,19 @@ export async function syncUnmappedForProduct(productId: string, campaignId: numb
     return { success: false, error: "Product ID dan Campaign ID wajib diisi", salesUpdated: 0, videosUpdated: 0 };
   }
 
-  // 1. Resolve sku_id if not provided
-  let resolvedSkuId = skuId;
-  if (!resolvedSkuId) {
-    const skuRows = await db.execute(sql`
-      SELECT id FROM skus WHERE product_id = ${trimmedPid} AND campaign_id = ${campaignId} LIMIT 1
-    `);
-    resolvedSkuId = (skuRows as any[])[0]?.id;
-  }
+  // 1. Resolve sku_id & tiktok_campaign_ids milik campaign target
+  const [skuRows, campRows] = await Promise.all([
+    !skuId
+      ? db.execute(sql`SELECT id FROM skus WHERE product_id = ${trimmedPid} AND campaign_id = ${campaignId} LIMIT 1`) as Promise<any[]>
+      : Promise.resolve([]),
+    db.execute(sql`SELECT tiktok_campaign_ids FROM campaigns WHERE id = ${campaignId} LIMIT 1`) as Promise<any[]>
+  ]);
+  const resolvedSkuId = skuId || skuRows[0]?.id;
+  const tiktokIds = Array.from(parseTikTokCampaignIds(campRows[0]?.tiktok_campaign_ids));
+  // Jika tiktok_campaign_ids di-set di Campaign Settings, wajib cocokkan juga tiktok_campaign_id-nya
+  const ttFilter = tiktokIds.length > 0
+    ? sql`AND TRIM(COALESCE(tiktok_campaign_id, '')) IN (${sql.join(tiktokIds.map(id => sql`${id}`), sql`, `)})`
+    : sql``;
 
   // 2. Update Sales where campaign_id is null and product_id matches
   let updatedSales: any[] = [];
@@ -31,7 +37,7 @@ export async function syncUnmappedForProduct(productId: string, campaignId: numb
     const sRes = await db.execute(sql`
       UPDATE sales
       SET campaign_id = ${campaignId}, sku_id = ${resolvedSkuId}
-      WHERE campaign_id IS NULL AND product_id = ${trimmedPid}
+      WHERE campaign_id IS NULL AND product_id = ${trimmedPid} ${ttFilter}
       RETURNING creator_username
     `);
     updatedSales = (sRes as any[]) || [];
@@ -39,7 +45,7 @@ export async function syncUnmappedForProduct(productId: string, campaignId: numb
     const sRes = await db.execute(sql`
       UPDATE sales
       SET campaign_id = ${campaignId}
-      WHERE campaign_id IS NULL AND product_id = ${trimmedPid}
+      WHERE campaign_id IS NULL AND product_id = ${trimmedPid} ${ttFilter}
       RETURNING creator_username
     `);
     updatedSales = (sRes as any[]) || [];
@@ -49,7 +55,7 @@ export async function syncUnmappedForProduct(productId: string, campaignId: numb
   const vRes = await db.execute(sql`
     UPDATE organic_videos
     SET campaign_id = ${campaignId}
-    WHERE campaign_id IS NULL AND product_id = ${trimmedPid}
+    WHERE campaign_id IS NULL AND product_id = ${trimmedPid} ${ttFilter}
     RETURNING content_uid, creator_username, post_time
   `);
   const updatedVideos = (vRes as any[]) || [];
@@ -161,7 +167,11 @@ export async function syncUnmappedForProduct(productId: string, campaignId: numb
 
       if (ccId) {
         const vidExists = await db.execute(sql`
-          SELECT id FROM videos WHERE content_uid = ${v.content_uid} LIMIT 1
+          SELECT v.id FROM videos v
+          JOIN campaign_creators cc ON cc.id = v.campaign_creator_id
+          WHERE cc.campaign_id = ${campaignId}
+            AND (v.content_uid = ${v.content_uid} OR substring(v.link_video from '/video/(\d+)') = ${v.content_uid})
+          LIMIT 1
         `);
         if ((vidExists as any[]).length === 0) {
           const maxUrutanRes = await db.execute(sql`
