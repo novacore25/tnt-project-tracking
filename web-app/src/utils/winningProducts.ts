@@ -8,6 +8,7 @@ export interface WinningProductVideoItem {
   likes: number;
   er: number;
   gmv: number;
+  itemsSold: number;
   gpm: number;
   concept_no: string | null;
   concept_title: string | null;
@@ -96,7 +97,17 @@ export function calculateWinningProducts({
     const skuDbId = sku.id;
     const namaProduk = sku.nama_produk || `Produk ${pId}`;
 
-    const creatorSales = new Map<string, { gmv: number; itemsSold: number; uidGmv: Map<string, number> }>();
+    const creatorSales = new Map<
+      string,
+      {
+        gmv: number;
+        itemsSold: number;
+        uidGmv: Map<string, number>;
+        uidItemsSold: Map<string, number>;
+        uidDates: Map<string, any>;
+        uidLive: Set<string>;
+      }
+    >();
     let prodTotalGmv = 0;
     let prodItemsSold = 0;
 
@@ -104,6 +115,7 @@ export function calculateWinningProducts({
       if (String(s.product_id || '').trim() !== pId) return;
       const gmv = Number(s.gmv || 0);
       const qty = Number(s.quantity || 0);
+      const isLiveSale = String(s.content_type || '').toLowerCase().includes('live');
       prodTotalGmv += gmv;
       prodItemsSold += qty;
 
@@ -112,15 +124,25 @@ export function calculateWinningProducts({
       if (!u) return;
 
       if (!creatorSales.has(u)) {
-        creatorSales.set(u, { gmv: 0, itemsSold: 0, uidGmv: new Map() });
+        creatorSales.set(u, {
+          gmv: 0,
+          itemsSold: 0,
+          uidGmv: new Map(),
+          uidItemsSold: new Map(),
+          uidDates: new Map(),
+          uidLive: new Set(),
+        });
       }
       const cs = creatorSales.get(u)!;
       cs.gmv += gmv;
       cs.itemsSold += qty;
 
       const uid = String(s.content_uid || '').replace(/^video_/, '').trim();
-      if (uid) {
+      if (uid && uid !== '-' && uid !== '0') {
         cs.uidGmv.set(uid, (cs.uidGmv.get(uid) || 0) + gmv);
+        cs.uidItemsSold.set(uid, (cs.uidItemsSold.get(uid) || 0) + qty);
+        if (s.tanggal && !cs.uidDates.has(uid)) cs.uidDates.set(uid, s.tanggal);
+        if (isLiveSale) cs.uidLive.add(uid);
       }
     });
 
@@ -176,18 +198,26 @@ export function calculateWinningProducts({
 
     for (const u of allProductUsernames) {
       const cInfo = creatorInfoMap.get(u) || { username: u, tier: 'Nano', approval: 'approved' };
-      const cSale = creatorSales.get(u) || { gmv: 0, itemsSold: 0, uidGmv: new Map() };
+      const cSale = creatorSales.get(u) || {
+        gmv: 0,
+        itemsSold: 0,
+        uidGmv: new Map<string, number>(),
+        uidItemsSold: new Map<string, number>(),
+        uidDates: new Map<string, any>(),
+        uidLive: new Set<string>(),
+      };
       const orgVids = creatorOrganicVideos.get(u) || new Map<string, any>();
       const dbVids = (creatorDbVideosMap.get(u) || []).filter((v: any) => {
         if (v.sku_id && v.sku_id === skuDbId) return true;
         const uid = String(v.content_uid || v.link_video?.match(/video\/(\d+)/i)?.[1] || '').replace(/^video_/, '').trim();
-        return Boolean(uid && orgVids.has(uid));
+        return Boolean(uid && (orgVids.has(uid) || (cSale.uidGmv.has(uid) && !cSale.uidLive.has(uid))));
       });
 
       const videoMap = new Map<string, WinningProductVideoItem>();
 
       for (const [uid, ov] of orgVids.entries()) {
         const vidGmv = cSale.uidGmv.get(uid) || 0;
+        const vidSold = cSale.uidItemsSold.get(uid) || 0;
         const gpm = ov.views > 0 ? (vidGmv / ov.views) * 1000 : 0;
         const er = ov.views > 0 ? (ov.likes / ov.views) * 100 : 0;
 
@@ -205,6 +235,7 @@ export function calculateWinningProducts({
           views: ov.views,
           likes: ov.likes,
           er: Number(er.toFixed(2)),
+          itemsSold: vidSold,
           gmv: vidGmv,
           gpm: Math.round(gpm),
           concept_no: cNo,
@@ -218,6 +249,7 @@ export function calculateWinningProducts({
         const key = uid || `db_${dv.id}`;
         if (!videoMap.has(key)) {
           const vidGmv = uid ? (cSale.uidGmv.get(uid) || 0) : 0;
+          const vidSold = uid ? (cSale.uidItemsSold.get(uid) || 0) : 0;
           const cNo = dv.concept ? String(dv.concept) : null;
           const conceptObj = cNo ? conceptsMapByNo.get(cNo) : null;
 
@@ -228,6 +260,7 @@ export function calculateWinningProducts({
             views: 0,
             likes: 0,
             er: 0,
+            itemsSold: vidSold,
             gmv: vidGmv,
             gpm: 0,
             concept_no: cNo,
@@ -237,7 +270,34 @@ export function calculateWinningProducts({
         }
       }
 
-      const cVideos = Array.from(videoMap.values()).sort((a, b) => (b.gmv - a.gmv) || (b.views - a.views));
+      // Fallback untuk transaksi sales video yang videonya belum masuk CustomReport (delay report 2 hari)
+      for (const [uid, vidGmv] of cSale.uidGmv.entries()) {
+        if (!uid || cSale.uidLive.has(uid) || videoMap.has(uid)) continue;
+        const vidSold = cSale.uidItemsSold.get(uid) || 0;
+        const matchedDbVid = (creatorDbVideosMap.get(u) || []).find((dv: any) => {
+          const dvUid = String(dv.content_uid || dv.link_video?.match(/video\/(\d+)/i)?.[1] || '').replace(/^video_/, '').trim();
+          return dvUid === uid;
+        });
+        const cNo = matchedDbVid?.concept ? String(matchedDbVid.concept) : null;
+        const conceptObj = cNo ? conceptsMapByNo.get(cNo) : null;
+
+        videoMap.set(uid, {
+          id: matchedDbVid?.id || `sale_${uid}`,
+          content_uid: uid,
+          link_video: matchedDbVid?.link_video || `https://www.tiktok.com/@${cInfo.username}/video/${uid}`,
+          views: 0,
+          likes: 0,
+          er: 0,
+          itemsSold: vidSold,
+          gmv: vidGmv,
+          gpm: 0,
+          concept_no: cNo,
+          concept_title: conceptObj?.judul_konsep || null,
+          post_time: matchedDbVid?.created_at || cSale.uidDates.get(uid) || null,
+        });
+      }
+
+      const cVideos = Array.from(videoMap.values()).sort((a, b) => (b.gmv - a.gmv) || (b.views - a.views) || (b.itemsSold - a.itemsSold));
       const cViews = cVideos.reduce((sum, v) => sum + (v.views || 0), 0);
       const cLikes = cVideos.reduce((sum, v) => sum + (v.likes || 0), 0);
       const cLikeEr = cViews > 0 ? Number(((cLikes / cViews) * 100).toFixed(2)) : 0;
@@ -327,9 +387,12 @@ export function sortWinningProductVideos(videos: any[], tab: WinningProductTab):
     let diff = 0;
     if (tab === 'views' || tab === 'vt') diff = Number(b.views || 0) - Number(a.views || 0);
     else if (tab === 'er') diff = Number(b.er || 0) - Number(a.er || 0);
+    else if (tab === 'itemsSold') diff = Number(b.itemsSold || 0) - Number(a.itemsSold || 0);
     else if (tab === 'gpm') diff = Number(b.gpm || 0) - Number(a.gpm || 0);
     else diff = Number(b.gmv || 0) - Number(a.gmv || 0);
     if (diff !== 0) return diff;
-    return (Number(b.gmv || 0) - Number(a.gmv || 0)) || (Number(b.views || 0) - Number(a.views || 0));
+    return (Number(b.gmv || 0) - Number(a.gmv || 0))
+      || (Number(b.views || 0) - Number(a.views || 0))
+      || (Number(b.itemsSold || 0) - Number(a.itemsSold || 0));
   });
 }

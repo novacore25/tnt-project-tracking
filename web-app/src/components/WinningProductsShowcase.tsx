@@ -54,6 +54,8 @@ export default function WinningProductsShowcase({
     setExpandedProductCreators((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  const activeTabLabel =
+    WINNING_PRODUCT_TABS.find((tab) => tab.key === activeTab)?.label || "Top GMV";
   const isPortal = variant === "portal";
   const cardCls = isPortal
     ? "bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm flex flex-col"
@@ -152,51 +154,63 @@ export default function WinningProductsShowcase({
                         <span className={activeTab === "vt" ? "font-bold text-indigo-700" : ""}>
                           • {Number(prod.total_vt || 0).toLocaleString()} VT
                         </span>
-                        <span className={activeTab === "views" ? "font-bold text-indigo-700" : ""}>
-                          • {viewsVal.toLocaleString()} Views
-                        </span>
-                        <span className={activeTab === "er" ? "font-bold text-rose-600" : ""}>
-                          • ER {likeErVal}%
+                        <span className={activeTab === "gpm" ? "font-bold text-purple-700" : ""}>
+                          • GPM Rp {gpmVal.toLocaleString()}
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3 sm:gap-4 shrink-0 justify-between sm:justify-end">
-                    {activeTab === "views" && (
-                      <div className="text-left sm:text-right">
-                        <p className="text-[10px] text-indigo-600 font-medium">Views</p>
-                        <p className="text-[13px] font-bold text-indigo-700">{viewsVal.toLocaleString()}</p>
-                      </div>
-                    )}
-                    {activeTab === "er" && (
-                      <div className="text-left sm:text-right">
-                        <p className="text-[10px] text-rose-600 font-medium">Like ER</p>
-                        <p className="text-[13px] font-bold text-rose-600">
-                          {likeErVal}%{" "}
-                          <span className="text-[10px] font-normal text-slate-400">
-                            ({likesVal.toLocaleString()})
-                          </span>
-                        </p>
-                      </div>
-                    )}
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 shrink-0 justify-between sm:justify-end">
+                    <div className="text-left sm:text-right">
+                      <p className={`text-[10px] ${activeTab === "views" ? "text-indigo-600 font-semibold" : "text-slate-400"}`}>
+                        Total Views
+                      </p>
+                      <p
+                        className={`text-[12px] ${
+                          activeTab === "views"
+                            ? "font-bold text-indigo-700 underline decoration-indigo-400"
+                            : "font-semibold text-indigo-600"
+                        }`}
+                      >
+                        {viewsVal.toLocaleString()}
+                      </p>
+                    </div>
+                    <div className="text-left sm:text-right" title={`${likesVal.toLocaleString()} likes`}>
+                      <p className={`text-[10px] ${activeTab === "er" ? "text-rose-600 font-semibold" : "text-slate-400"}`}>
+                        Like ER
+                      </p>
+                      <p
+                        className={`text-[12px] ${
+                          activeTab === "er"
+                            ? "font-bold text-rose-600 underline decoration-rose-400"
+                            : "font-medium text-rose-500"
+                        }`}
+                      >
+                        {likeErVal}%
+                      </p>
+                    </div>
                     {activeTab === "gpm" && (
                       <div className="text-left sm:text-right">
-                        <p className="text-[10px] text-purple-600 font-medium">GPM</p>
-                        <p className="text-[13px] font-bold text-purple-700">Rp {gpmVal.toLocaleString()}</p>
+                        <p className="text-[10px] text-purple-600 font-semibold">GPM</p>
+                        <p className="text-[13px] font-bold text-purple-700 underline decoration-purple-400">
+                          Rp {gpmVal.toLocaleString()}
+                        </p>
                       </div>
                     )}
                     {activeTab === "vt" && (
                       <div className="text-left sm:text-right">
-                        <p className="text-[10px] text-blue-600 font-medium">Total VT</p>
-                        <p className="text-[13px] font-bold text-blue-700">
+                        <p className="text-[10px] text-blue-600 font-semibold">Total VT</p>
+                        <p className="text-[13px] font-bold text-blue-700 underline decoration-blue-400">
                           {Number(prod.total_vt || 0).toLocaleString()} VT
                         </p>
                       </div>
                     )}
 
                     <div className="text-left sm:text-right">
-                      <p className="text-[10px] text-slate-400">Sold</p>
+                      <p className={`text-[10px] ${activeTab === "itemsSold" ? "text-amber-600 font-semibold" : "text-slate-400"}`}>
+                        Sold
+                      </p>
                       <p
                         className={`text-[12px] font-bold ${
                           activeTab === "itemsSold" ? "text-amber-700 underline decoration-amber-400" : "text-amber-800"
@@ -206,8 +220,14 @@ export default function WinningProductsShowcase({
                       </p>
                     </div>
                     <div className="text-left sm:text-right">
-                      <p className="text-[10px] text-slate-400">Total GMV</p>
-                      <p className="text-[13px] font-bold text-emerald-700">
+                      <p className={`text-[10px] ${activeTab === "gmv" ? "text-emerald-600 font-semibold" : "text-slate-400"}`}>
+                        Total GMV
+                      </p>
+                      <p
+                        className={`text-[13px] font-bold text-emerald-700 ${
+                          activeTab === "gmv" ? "underline decoration-emerald-400" : ""
+                        }`}
+                      >
                         Rp {Number(prod.total_gmv || 0).toLocaleString()}
                       </p>
                     </div>
@@ -291,38 +311,84 @@ export default function WinningProductsShowcase({
                                 </span>
                               </div>
 
-                              <div className="flex items-center gap-3 shrink-0 text-xs justify-between sm:justify-end">
+                              <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 shrink-0 text-xs justify-between sm:justify-end">
                                 <div className="text-left sm:text-right">
-                                  <span className="text-[10px] text-slate-400 block">Sold</span>
-                                  <span className="font-semibold text-slate-700 text-[11px]">
+                                  <span className={`text-[10px] block ${activeTab === "views" ? "text-indigo-600 font-semibold" : "text-slate-400"}`}>
+                                    Total Views
+                                  </span>
+                                  <span
+                                    className={`text-[11px] ${
+                                      activeTab === "views"
+                                        ? "font-bold text-indigo-700 underline decoration-indigo-400"
+                                        : "font-semibold text-indigo-600"
+                                    }`}
+                                  >
+                                    {crViews.toLocaleString()}
+                                  </span>
+                                </div>
+                                <div className="text-left sm:text-right" title={`${crLikes.toLocaleString()} likes`}>
+                                  <span className={`text-[10px] block ${activeTab === "er" ? "text-rose-600 font-semibold" : "text-slate-400"}`}>
+                                    Like ER
+                                  </span>
+                                  <span
+                                    className={`text-[11px] ${
+                                      activeTab === "er"
+                                        ? "font-bold text-rose-600 underline decoration-rose-400"
+                                        : "font-medium text-rose-500"
+                                    }`}
+                                  >
+                                    {crEr}%
+                                  </span>
+                                </div>
+                                <div className={`text-left sm:text-right ${activeTab === "gpm" ? "" : "hidden md:block"}`}>
+                                  <span className={`text-[10px] block ${activeTab === "gpm" ? "text-purple-600 font-semibold" : "text-slate-400"}`}>
+                                    GPM
+                                  </span>
+                                  <span
+                                    className={`text-[11px] ${
+                                      activeTab === "gpm"
+                                        ? "font-bold text-purple-700 underline decoration-purple-400"
+                                        : "font-medium text-purple-600"
+                                    }`}
+                                  >
+                                    Rp {crGpm.toLocaleString()}
+                                  </span>
+                                </div>
+                                <div className="text-left sm:text-right">
+                                  <span className={`text-[10px] block ${activeTab === "itemsSold" ? "text-amber-600 font-semibold" : "text-slate-400"}`}>
+                                    Sold
+                                  </span>
+                                  <span
+                                    className={`text-[11px] ${
+                                      activeTab === "itemsSold"
+                                        ? "font-bold text-amber-700 underline decoration-amber-400"
+                                        : "font-semibold text-slate-700"
+                                    }`}
+                                  >
                                     {Number(cr.itemsSold || 0).toLocaleString()} pcs
                                   </span>
                                 </div>
                                 <div className="text-left sm:text-right">
-                                  <span className="text-[10px] text-slate-400 block">GMV Produk</span>
-                                  <span className="font-bold text-emerald-600 text-[12px]">
+                                  <span className={`text-[10px] block ${activeTab === "gmv" ? "text-emerald-600 font-semibold" : "text-slate-400"}`}>
+                                    GMV Produk
+                                  </span>
+                                  <span
+                                    className={`text-[12px] font-bold ${
+                                      activeTab === "gmv"
+                                        ? "text-emerald-700 underline decoration-emerald-400"
+                                        : "text-emerald-600"
+                                    }`}
+                                  >
                                     Rp {Number(cr.gmv || 0).toLocaleString()}
                                   </span>
                                 </div>
-                                {activeTab === "gpm" ? (
-                                  <div className="text-left sm:text-right">
-                                    <span className="text-[10px] text-slate-400 block">GPM</span>
-                                    <span className="font-bold text-purple-700 text-[11px]">
-                                      Rp {crGpm.toLocaleString()}
-                                    </span>
-                                  </div>
-                                ) : (
-                                  <div className="text-left sm:text-right">
-                                    <span className="text-[10px] text-slate-400 block">Views (ER)</span>
-                                    <span className="font-medium text-slate-600 text-[11px]">
-                                      {crViews.toLocaleString()}{" "}
-                                      <span className="text-[10px] text-rose-500 font-normal">({crEr}%)</span>
-                                    </span>
-                                  </div>
-                                )}
                                 <button
                                   type="button"
-                                  className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[10px] font-semibold flex items-center gap-1 text-slate-700 shrink-0"
+                                  className={`px-2 py-1 rounded text-[10px] font-semibold flex items-center gap-1 shrink-0 transition-colors ${
+                                    activeTab === "vt"
+                                      ? "bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200"
+                                      : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+                                  }`}
                                 >
                                   {isCrExpanded ? (
                                     <>
@@ -346,6 +412,16 @@ export default function WinningProductsShowcase({
                                   </p>
                                 ) : (
                                   <div className="space-y-1.5">
+                                    <div className="flex items-center justify-between text-[10px] text-slate-500 px-0.5 pb-0.5">
+                                      <span>
+                                        Urutan VT:{" "}
+                                        <strong className="text-slate-700">
+                                          {activeTab === "vt" ? "Top Views VT" : activeTabLabel}
+                                        </strong>{" "}
+                                        (terbesar → terkecil)
+                                      </span>
+                                      <span>{sortedVideos.length} video</span>
+                                    </div>
                                     {sortedVideos.map((vid: any, vIdx: number) => (
                                       <div
                                         key={vid.id || vIdx}
@@ -370,6 +446,14 @@ export default function WinningProductsShowcase({
                                               <span className="text-[11px] font-mono text-slate-500">
                                                 UID: {vid.content_uid ? vid.content_uid.slice(-6) : "-"}
                                               </span>
+                                              {String(vid.id || "").startsWith("sale_") && Number(vid.views || 0) === 0 && (
+                                                <span
+                                                  className="px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 text-[9px] font-medium border border-amber-200"
+                                                  title="Video terdeteksi dari order sales; metrik views Partner Center menyusul (delay ~2 hari)"
+                                                >
+                                                  Dari Order Sales
+                                                </span>
+                                              )}
                                               {vid.concept_no && (
                                                 <span
                                                   className="px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 text-[10px] font-semibold border border-indigo-100"
@@ -388,28 +472,77 @@ export default function WinningProductsShowcase({
                                           </div>
                                         </div>
 
-                                        <div className="flex items-center gap-3 shrink-0 text-xs justify-between sm:justify-end">
+                                        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 shrink-0 text-xs justify-between sm:justify-end">
                                           <div className="text-left sm:text-right">
-                                            <span className="text-[9px] text-slate-400 block">GMV Video</span>
-                                            <span className="font-bold text-emerald-600 text-[11px]">
+                                            <span className={`text-[9px] block ${activeTab === "itemsSold" ? "text-amber-600 font-semibold" : "text-slate-400"}`}>
+                                              Sold
+                                            </span>
+                                            <span
+                                              className={`text-[11px] ${
+                                                activeTab === "itemsSold"
+                                                  ? "font-bold text-amber-700 underline decoration-amber-400"
+                                                  : "font-semibold text-slate-700"
+                                              }`}
+                                            >
+                                              {Number(vid.itemsSold || 0).toLocaleString()} pcs
+                                            </span>
+                                          </div>
+                                          <div className="text-left sm:text-right">
+                                            <span className={`text-[9px] block ${activeTab === "gmv" ? "text-emerald-600 font-semibold" : "text-slate-400"}`}>
+                                              GMV Video
+                                            </span>
+                                            <span
+                                              className={`font-bold text-[11px] ${
+                                                activeTab === "gmv"
+                                                  ? "text-emerald-700 underline decoration-emerald-400"
+                                                  : "text-emerald-600"
+                                              }`}
+                                            >
                                               Rp {Number(vid.gmv || 0).toLocaleString()}
                                             </span>
                                           </div>
-                                          {Number(vid.gpm || 0) > 0 && (
-                                            <div className="text-left sm:text-right hidden sm:block">
-                                              <span className="text-[9px] text-slate-400 block">GPM</span>
-                                              <span className="font-medium text-indigo-600 text-[10px] bg-indigo-50 px-1 py-0.2 rounded border border-indigo-100">
+                                          {(Number(vid.gpm || 0) > 0 || activeTab === "gpm") && (
+                                            <div className={`text-left sm:text-right ${activeTab === "gpm" ? "" : "hidden sm:block"}`}>
+                                              <span className={`text-[9px] block ${activeTab === "gpm" ? "text-purple-600 font-semibold" : "text-slate-400"}`}>
+                                                GPM
+                                              </span>
+                                              <span
+                                                className={`text-[10px] px-1 py-0.2 rounded border ${
+                                                  activeTab === "gpm"
+                                                    ? "font-bold text-purple-700 bg-purple-50 border-purple-200"
+                                                    : "font-medium text-indigo-600 bg-indigo-50 border-indigo-100"
+                                                }`}
+                                              >
                                                 Rp {Number(vid.gpm || 0).toLocaleString()}
                                               </span>
                                             </div>
                                           )}
                                           <div className="text-left sm:text-right">
-                                            <span className="text-[9px] text-slate-400 block">Views (ER)</span>
-                                            <span className="font-medium text-slate-700 text-[11px]">
-                                              {Number(vid.views || 0).toLocaleString()}{" "}
-                                              <span className="text-[10px] text-rose-500 font-normal">
-                                                ({Number(vid.er || 0)}%)
-                                              </span>
+                                            <span className={`text-[9px] block ${activeTab === "views" || activeTab === "vt" ? "text-indigo-600 font-semibold" : "text-slate-400"}`}>
+                                              Views
+                                            </span>
+                                            <span
+                                              className={`text-[11px] ${
+                                                activeTab === "views" || activeTab === "vt"
+                                                  ? "font-bold text-indigo-700 underline decoration-indigo-400"
+                                                  : "font-semibold text-indigo-600"
+                                              }`}
+                                            >
+                                              {Number(vid.views || 0).toLocaleString()}
+                                            </span>
+                                          </div>
+                                          <div className="text-left sm:text-right">
+                                            <span className={`text-[9px] block ${activeTab === "er" ? "text-rose-600 font-semibold" : "text-slate-400"}`}>
+                                              Like ER
+                                            </span>
+                                            <span
+                                              className={`text-[11px] ${
+                                                activeTab === "er"
+                                                  ? "font-bold text-rose-600 underline decoration-rose-400"
+                                                  : "font-medium text-rose-500"
+                                              }`}
+                                            >
+                                              {Number(vid.er || 0)}%
                                             </span>
                                           </div>
                                           <div className="text-left sm:text-right">
