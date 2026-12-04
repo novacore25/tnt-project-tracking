@@ -41,6 +41,32 @@ function toWIBDateStr(val: any): string | null {
   return wibTime.toISOString().substring(0, 10);
 }
 
+type OrganicChannelKey = 'video' | 'live' | 'showcase' | 'other';
+type OrganicGmvBreakdown = Record<OrganicChannelKey, number>;
+
+const createEmptyOrganicBreakdown = (): OrganicGmvBreakdown => ({
+  video: 0,
+  live: 0,
+  showcase: 0,
+  other: 0,
+});
+
+function classifyOrganicContentType(rawType: unknown): OrganicChannelKey {
+  const t = String(rawType || '').toLowerCase().trim();
+  if (t.includes('live')) return 'live';
+  if (t.includes('showcase')) return 'showcase';
+  if (t.includes('video')) return 'video';
+  return 'other';
+}
+
+function formatOrganicSharePct(value: number, total: number): string {
+  if (total <= 0 || value <= 0) return '0%';
+  const pct = (value / total) * 100;
+  if (pct >= 99.95) return '100%';
+  if (pct < 0.1) return '<0.1%';
+  return `${pct.toFixed(1)}%`;
+}
+
 export default function CampaignPerformaClient({ campaignId }: { campaignId: number }) {
   const router = useRouter();
 
@@ -57,6 +83,7 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
   const [initialMappedAdsGmv, setInitialMappedAdsGmv] = useState(0);
   const [adsPerf, setAdsPerf] = useState<any[]>([]);
   const [initialTotalOrganic, setInitialTotalOrganic] = useState(0);
+  const [initialOrganicBreakdown, setInitialOrganicBreakdown] = useState<OrganicGmvBreakdown>(createEmptyOrganicBreakdown);
   const [initialUnattributedGmv, setInitialUnattributedGmv] = useState(0);
   const [initialTotalViews, setInitialTotalViews] = useState(0);
   const [initialTotalLikes, setInitialTotalLikes] = useState(0);
@@ -274,6 +301,7 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
           perfMap.set(usernameLower, {
             username: usernameLower,
             gmv_organic: 0,
+            gmv_organic_breakdown: createEmptyOrganicBreakdown(),
             items_sold: 0,
             video_views: 0,
             video_likes: 0,
@@ -287,6 +315,7 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
       };
 
       let calcOrganicGmv = 0;
+      const calcOrganicBreakdown = createEmptyOrganicBreakdown();
       let calcUnattributedGmv = 0;
 
       // Sales Aggregation (sudah terfilter global di atas lewat matchesCampaignTikTokRow)
@@ -296,11 +325,14 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
         const gmv = Number(s.gmv || 0);
         const qty = Number(s.quantity || 0);
         const cType = (s.content_type || '').toLowerCase();
+        const channel = classifyOrganicContentType(s.content_type);
 
         if (approvedUsernames.has(rawU) || approvedUsernames.has(u)) {
           calcOrganicGmv += gmv;
+          calcOrganicBreakdown[channel] += gmv;
           const perf = getOrCreatePerf(u);
           perf.gmv_organic += gmv;
+          perf.gmv_organic_breakdown[channel] += gmv;
           perf.items_sold += qty;
           if (s.content_uid) {
             if (cType === 'livestream' || cType === 'live') {
@@ -510,6 +542,7 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
       setInitialTotalAnomalousVideos(calcAnomalousVideos);
 
       setInitialTotalOrganic(calcOrganicGmv);
+      setInitialOrganicBreakdown(calcOrganicBreakdown);
       setInitialUnattributedGmv(calcUnattributedGmv);
 
       const videoGmvData = salesData.map((s: any) => ({
@@ -590,9 +623,17 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
         const username = creator?.username || 'Unknown';
 
         const usernameLower = username.toLowerCase();
-        const perf = perfMap.get(usernameLower) || { gmv_organic: 0, items_sold: 0, video_views: 0, video_likes: 0, video_count: 0 };
+        const perf = perfMap.get(usernameLower) || {
+          gmv_organic: 0,
+          gmv_organic_breakdown: createEmptyOrganicBreakdown(),
+          items_sold: 0,
+          video_views: 0,
+          video_likes: 0,
+          video_count: 0,
+        };
 
         const gmvOrganic = perf.gmv_organic || 0;
+        const gmvOrganicBreakdown: OrganicGmvBreakdown = perf.gmv_organic_breakdown || createEmptyOrganicBreakdown();
         const itemsSold = perf.items_sold || 0;
         const videoViews = perf.video_views || 0;
         const videoLikes = perf.video_likes || 0;
@@ -691,6 +732,7 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
           username,
           followers: snap?.followers || 0,
           gmvOrganic,
+          gmvOrganicBreakdown,
           gmvAds,
           costAds,
           roas,
@@ -715,6 +757,7 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
           username: 'UNMAPPED',
           followers: 0,
           gmvOrganic: 0,
+          gmvOrganicBreakdown: createEmptyOrganicBreakdown(),
           gmvAds: unmappedAdsGmvVal,
           costAds: unmappedAdsCostVal,
           roas: unmappedAdsCostVal > 0 ? (unmappedAdsGmvVal / unmappedAdsCostVal).toFixed(2) : '-',
@@ -862,6 +905,7 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
   let fbViews = 0, fbLikes = 0, fbVideos = 0, fbLivestreams = 0, fbOrganic = 0, fbAds = 0, fbAllGmv = 0, fbWithVideo = 0, fbWithLive = 0;
   let fbApprovedVideos = 0, fbPendingVideos = 0, pendingCreatorsWithVideosCount = 0;
   let fbApprovedCreators = 0, fbPendingCreators = 0;
+  const fbOrganicBreakdown = createEmptyOrganicBreakdown();
 
   creatorStats.forEach(c => {
     fbViews += c.videoViews || 0;
@@ -870,6 +914,12 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
     fbVideos += appVt;
     fbLivestreams += c.totalLive || 0;
     fbOrganic += c.gmvOrganic || 0;
+    if (c.gmvOrganicBreakdown) {
+      fbOrganicBreakdown.video += c.gmvOrganicBreakdown.video || 0;
+      fbOrganicBreakdown.live += c.gmvOrganicBreakdown.live || 0;
+      fbOrganicBreakdown.showcase += c.gmvOrganicBreakdown.showcase || 0;
+      fbOrganicBreakdown.other += c.gmvOrganicBreakdown.other || 0;
+    }
     fbAds += c.gmvAds || 0;
     fbAllGmv += c.totalGmv || 0;
     if (appVt > 0) fbWithVideo++;
@@ -986,6 +1036,22 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
   const totalAnomalousVideos = isGated ? 0 : initialTotalAnomalousVideos;
 
   const totalOrganic = isGated ? 0 : (isFiltered ? fbOrganic : (initialTotalOrganic || fbOrganic));
+  const organicBreakdown: OrganicGmvBreakdown = isGated
+    ? createEmptyOrganicBreakdown()
+    : (isFiltered
+        ? fbOrganicBreakdown
+        : (initialTotalOrganic > 0 ? initialOrganicBreakdown : fbOrganicBreakdown));
+  const organicChannels = [
+    { key: 'video', label: 'Video (VT)', gmv: organicBreakdown.video, dotCls: 'bg-blue-500', barCls: 'bg-blue-500', textCls: 'text-blue-700' },
+    { key: 'live', label: 'Live Stream', gmv: organicBreakdown.live, dotCls: 'bg-rose-500', barCls: 'bg-rose-500', textCls: 'text-rose-700' },
+    { key: 'showcase', label: 'Showcase', gmv: organicBreakdown.showcase, dotCls: 'bg-amber-500', barCls: 'bg-amber-500', textCls: 'text-amber-700' },
+    ...(organicBreakdown.other > 0
+      ? [{ key: 'other', label: 'Lainnya', gmv: organicBreakdown.other, dotCls: 'bg-slate-400', barCls: 'bg-slate-400', textCls: 'text-slate-600' }]
+      : []),
+  ];
+  const topOrganicChannel = [...organicChannels]
+    .filter((ch) => ch.gmv > 0)
+    .sort((a, b) => b.gmv - a.gmv)[0] || null;
   // Total Ads GMV = ALL ads in this campaign (global, same as Ads Report page)
   // Always use client-side calculation for consistency with Ads Report
   const totalAdsGmv = isFiltered ? fbAds : initialTotalAdsGmv; 
@@ -1329,6 +1395,38 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
                   <p className="text-[11px] text-text-soft mt-[4px]">Total dari CSV Penjualan</p>
                 </div>
                 <div className="p-[8px] bg-blue-50 rounded-[8px] text-blue-600"><Activity className="w-5 h-5" /></div>
+              </div>
+              <div className="mt-[16px] pt-[16px] border-t border-line space-y-2">
+                {organicChannels.map((ch) => (
+                  <div key={ch.key} className="flex items-center justify-between gap-2 text-[11px] font-medium">
+                    <span className="flex items-center gap-1.5 text-slate-600 min-w-0">
+                      <span className={`w-2 h-2 rounded-full shrink-0 ${ch.dotCls}`} />
+                      <span className="truncate">{ch.label}</span>
+                      <span className="text-[10px] text-text-soft font-normal shrink-0">
+                        ({formatOrganicSharePct(ch.gmv, totalOrganic)})
+                      </span>
+                    </span>
+                    <span className={`font-semibold shrink-0 ${ch.gmv > 0 ? ch.textCls : 'text-slate-400'}`}>
+                      Rp {ch.gmv.toLocaleString()}
+                    </span>
+                  </div>
+                ))}
+                <div className="w-full bg-slate-100 rounded-full h-[6px] flex overflow-hidden mt-1">
+                  {totalOrganic > 0 &&
+                    organicChannels.map((ch) => (
+                      <div
+                        key={ch.key}
+                        className={`${ch.barCls} h-[6px] transition-all duration-1000`}
+                        style={{ width: `${Math.max(0, (ch.gmv / totalOrganic) * 100)}%` }}
+                        title={`${ch.label}: Rp ${ch.gmv.toLocaleString()} (${formatOrganicSharePct(ch.gmv, totalOrganic)})`}
+                      />
+                    ))}
+                </div>
+                <p className="text-[10px] text-text-soft">
+                  {topOrganicChannel
+                    ? `Kontribusi tertinggi: ${topOrganicChannel.label} (${formatOrganicSharePct(topOrganicChannel.gmv, totalOrganic)})`
+                    : 'Belum ada GMV organik yang tercatat.'}
+                </p>
               </div>
             </div>
           </div>
