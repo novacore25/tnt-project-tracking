@@ -388,6 +388,7 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
       const allPendingVideoIds = new Set<string>();
       const allUniqueLiveIds = new Set<string>();
       const allAnomalousVideoIds = new Set<string>();
+      const fallbackViewsCountedUids = new Set<string>();
 
       // Uid yang `organic_videos` tandai sebagai live. Dipakai untuk memisahkan
       // baris tabel `videos` yang sebenarnya livestream (keputusan owner
@@ -497,10 +498,10 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
           const isBeforeStart = Boolean(uploadDateStr && campaignStartStr && uploadDateStr < campaignStartStr);
 
           // Kebijakan toleransi: jika tanggal upload TikTok sebelum campaign start atau format tidak valid,
-          // samakan tanggalnya dengan tanggal PIC input (v.created_at) agar tetap masuk performa
+          // samakan tanggalnya dengan tanggal post hasil scrape atau tanggal PIC input (v.created_at)
           let isNormalizedToInput = false;
-          if ((isBeforeStart || isInvalidId) && v.created_at) {
-            const inputDateStr = toWIBDateStr(v.created_at);
+          if ((isBeforeStart || isInvalidId) && (v.scraped_post_time || v.created_at)) {
+            const inputDateStr = toWIBDateStr(v.scraped_post_time || v.created_at);
             if (!campaignStartStr || (inputDateStr && inputDateStr >= campaignStartStr)) {
               uploadDateStr = inputDateStr;
               isNormalizedToInput = true;
@@ -515,6 +516,21 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
 
           if (isApproved) {
             allApprovedVideoIds.add(id);
+
+            // Fallback metrik publik sementara HANYA jika video belum ada di laporan resmi TikTok (organic_videos)
+            if (!orgUidMap.has(id) && !fallbackViewsCountedUids.has(id)) {
+              const fbViews = Number(v.scraped_views || 0);
+              const fbLikes = Number(v.scraped_likes || 0);
+              if (fbViews > 0 || fbLikes > 0) {
+                fallbackViewsCountedUids.add(id);
+                calcTotalViews += fbViews;
+                calcTotalLikes += fbLikes;
+                if (perf) {
+                  perf.video_views += fbViews;
+                  perf.video_likes += fbLikes;
+                }
+              }
+            }
           } else {
             if (!allApprovedVideoIds.has(id)) {
               allPendingVideoIds.add(id);

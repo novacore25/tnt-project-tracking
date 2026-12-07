@@ -150,33 +150,87 @@ function isValidShortUrl(url: string): boolean {
   }
 }
 
-// Kalau redirect TikTok sudah membawa username, tidak perlu panggil fallback scraper.
-// Ini menghemat ~50% request outbound ke TikTok untuk batch 50 link.
+function isValidTikTokUrl(url: string): boolean {
+  try {
+    const { hostname, protocol } = new URL(url);
+    return (protocol === 'https:' || protocol === 'http:') && hostname.toLowerCase().endsWith('tiktok.com');
+  } catch {
+    return false;
+  }
+}
+
+export interface TikTokPublicMetrics {
+  username: string | null;
+  views: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  durationSec: number;
+  durationStr: string | null;
+  postTime: string | null;
+}
+
+function formatDurationSeconds(rawSec: unknown): { durationSec: number; durationStr: string | null } {
+  const sec = Math.max(0, Math.round(Number(rawSec) || 0));
+  if (sec <= 0) return { durationSec: 0, durationStr: null };
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (h > 0) return { durationSec: sec, durationStr: m > 0 ? `${h}h${m}min` : `${h}h` };
+  if (m > 0) return { durationSec: sec, durationStr: s > 0 ? `${m}m${s}s` : `${m}m` };
+  return { durationSec: sec, durationStr: `${s}s` };
+}
+
+function toIsoPostTime(rawCreateTime: unknown): string | null {
+  const num = Number(rawCreateTime);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  const ms = num > 1e12 ? num : num * 1000;
+  const minTs = 1451606400000; // 2016-01-01
+  const maxTs = Date.now() + 2 * 24 * 60 * 60 * 1000;
+  if (ms < minTs || ms > maxTs) return null;
+  const d = new Date(ms);
+  return isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+// Kalau redirect TikTok sudah membawa username, tidak perlu panggil fallback scraper
+// saat mode expand-only. Ini menghemat ~50% request outbound untuk batch besar.
 const hasUsername = (url: string) => /tiktok\.com\/@([a-zA-Z0-9_.-]+)\//.test(url);
 const hasVideoId = (url: string) => /\/(?:video|photo)\/(\d+)/.test(url);
 
-async function fetchAuthorFromTikwm(url: string): Promise<string | null> {
+async function fetchVideoMetadataFromTikwm(url: string): Promise<TikTokPublicMetrics | null> {
   try {
     const apiUrl = `https://www.tikwm.com/api/?url=${encodeURIComponent(url)}`;
     const res = await fetch(apiUrl, {
       headers: { 'User-Agent': UA },
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(6000),
       cache: 'no-store',
     });
     if (!res.ok) return null;
     const json = await res.json();
-    const uniqueId = json?.data?.author?.unique_id;
-    if (uniqueId && typeof uniqueId === 'string') {
-      return uniqueId.toLowerCase().trim();
-    }
-    return null;
+    const d = json?.data;
+    if (!d || typeof d !== 'object') return null;
+
+    const uniqueId = d?.author?.unique_id;
+    const username = uniqueId && typeof uniqueId === 'string' ? uniqueId.toLowerCase().trim() : null;
+    const { durationSec, durationStr } = formatDurationSeconds(d.duration);
+
+    return {
+      username,
+      views: Math.max(0, Math.round(Number(d.play_count) || 0)),
+      likes: Math.max(0, Math.round(Number(d.digg_count) || 0)),
+      comments: Math.max(0, Math.round(Number(d.comment_count) || 0)),
+      shares: Math.max(0, Math.round(Number(d.share_count) || 0)),
+      durationSec,
+      durationStr,
+      postTime: toIsoPostTime(d.create_time),
+    };
   } catch (err) {
     console.error('[expand-tiktok] TikWM fallback failed:', err);
     return null;
   }
 }
 
-async function extractAuthorWithCurl(url: string): Promise<string | null> {
+async function extractVideoMetadataWithCurl(url: string): Promise<TikTokPublicMetrics | null> {
   try {
     const { stdout } = await execFileAsync('curl', [
       '-s',
@@ -185,11 +239,34 @@ async function extractAuthorWithCurl(url: string): Promise<string | null> {
       '-A', UA,
       url
     ]);
-    const m = stdout.match(/"author":\{"id":.*?"uniqueId":"([^"]+)"/);
-    if (m && m[1]) return m[1].toLowerCase();
-    const m2 = stdout.match(/"uniqueId":"([^"]+)"/);
-    if (m2 && m2[1]) return m2[1].toLowerCase();
-    return null;
+    const uMatch = stdout.match(/"author":\{"id":.*?"uniqueId":"([^"]+)"/) || stdout.match(/"uniqueId":"([^"]+)"/);
+    const username = uMatch?.[1] ? uMatch[1].toLowerCase().trim() : null;
+
+    const readNumField = (key: string) => {
+      const m = stdout.match(new RegExp(`"${key}"\\s*:\\s*"?(\\d+)"?`));
+      return m?.[1] ? Number(m[1]) : 0;
+    };
+
+    const views = readNumField('playCount');
+    const likes = readNumField('diggCount');
+    const comments = readNumField('commentCount');
+    const shares = readNumField('shareCount');
+    const rawDuration = readNumField('duration');
+    const rawCreateTime = readNumField('createTime');
+
+    if (!username && views === 0 && likes === 0 && rawCreateTime === 0) return null;
+
+    const { durationSec, durationStr } = formatDurationSeconds(rawDuration);
+    return {
+      username,
+      views,
+      likes,
+      comments,
+      shares,
+      durationSec,
+      durationStr,
+      postTime: toIsoPostTime(rawCreateTime),
+    };
   } catch {
     return null;
   }
@@ -271,55 +348,75 @@ export async function POST(request: Request) {
     }
     // ------------------------------------------------------------------
 
-    const { shortUrl } = await request.json();
+    const body = await request.json();
+    const rawInputUrl = typeof body?.url === 'string' && body.url.trim()
+      ? body.url.trim()
+      : (typeof body?.shortUrl === 'string' ? body.shortUrl.trim() : '');
+    const fetchMetrics = Boolean(body?.fetchMetrics);
 
-    if (!shortUrl || typeof shortUrl !== 'string' || !isValidShortUrl(shortUrl)) {
+    if (!rawInputUrl || !isValidTikTokUrl(rawInputUrl)) {
+      return NextResponse.json(
+        { error: 'URL bukan link TikTok yang valid' },
+        { status: 400 }
+      );
+    }
+
+    const inputIsShort = isValidShortUrl(rawInputUrl);
+    if (!fetchMetrics && !inputIsShort) {
       return NextResponse.json(
         { error: 'Bukan link pendek TikTok yang valid (vt/vm/t.tiktok.com)' },
         { status: 400 }
       );
     }
 
-    // --- Cache read: 1 query, 0 request ke TikTok --------------------
-    const cached = await readCache(shortUrl);
-    if (cached?.final_url) {
-      void touchCache(shortUrl);
-      return NextResponse.json({
-        originalUrl: shortUrl,
-        expandedUrl: cached.final_url,
-        cached: true,
-      });
+    let finalUrl = rawInputUrl;
+    let cached = false;
+
+    if (inputIsShort) {
+      // --- Cache read: 1 query, 0 request ke TikTok --------------------
+      const cachedRow = await readCache(rawInputUrl);
+      if (cachedRow?.final_url) {
+        void touchCache(rawInputUrl);
+        finalUrl = cachedRow.final_url;
+        cached = true;
+      } else {
+        finalUrl = await resolveShortUrl(rawInputUrl);
+        // Kode short tidak dikenal -> TikTok arahkan ke homepage. Bukan link video.
+        if (!finalUrl || finalUrl === rawInputUrl || !/tiktok\.com\/@/.test(finalUrl)) {
+          return NextResponse.json(
+            { error: 'Link pendek tidak bisa dikonversi (kode tidak dikenal atau link sudah mati)' },
+            { status: 400 }
+          );
+        }
+      }
     }
-    // -----------------------------------------------------------------
 
-    let finalUrl = await resolveShortUrl(shortUrl);
+    let scrapedMetrics: TikTokPublicMetrics | null = null;
+    const needAuthorFallback = !hasUsername(finalUrl);
 
-    // Kode short tidak dikenal -> TikTok arahkan ke homepage. Bukan link video.
-    if (!finalUrl || finalUrl === shortUrl || !/tiktok\.com\/@/.test(finalUrl)) {
-      return NextResponse.json(
-        { error: 'Link pendek tidak bisa dikonversi (kode tidak dikenal atau link sudah mati)' },
-        { status: 400 }
-      );
-    }
-
-    // Kalau redirect belum membawa username (format /@/video/ID atau /@/photo/ID),
-    // ekstrak username menggunakan TikWM resolver, curl scraper, atau oEmbed fallback.
-    if (!hasUsername(finalUrl)) {
+    if (needAuthorFallback || fetchMetrics) {
       const contentMatch = finalUrl.match(/\/(video|photo)\/(\d+)/);
       const contentType = contentMatch?.[1] || 'video';
       const contentId = contentMatch?.[2];
 
-      // 1. Coba TikWM metadata API (ringan, ~1 detik, anti-WAF)
-      const authorFromTikwm = await fetchAuthorFromTikwm(shortUrl);
-      if (authorFromTikwm && contentId) {
-        finalUrl = `https://www.tiktok.com/@${authorFromTikwm}/${contentType}/${contentId}`;
+      // Jangan scrape metrik kalau link ternyata Photo Mode / bukan video
+      const lookupTarget = inputIsShort && needAuthorFallback ? rawInputUrl : finalUrl;
+      const tikwmMeta = await fetchVideoMetadataFromTikwm(lookupTarget);
+
+      if (tikwmMeta) {
+        scrapedMetrics = tikwmMeta;
+        if (needAuthorFallback && tikwmMeta.username && contentId) {
+          finalUrl = `https://www.tiktok.com/@${tikwmMeta.username}/${contentType}/${contentId}`;
+        }
       } else {
-        // 2. Coba curl scraper untuk membaca author dari HTML rehidrasi TikTok
-        const authorFromCurl = await extractAuthorWithCurl(shortUrl);
-        if (authorFromCurl && contentId) {
-          finalUrl = `https://www.tiktok.com/@${authorFromCurl}/${contentType}/${contentId}`;
-        } else if (contentId && contentType === 'video') {
-          // 3. Fallback ke oEmbed (jika curl & TikWM gagal)
+        const curlMeta = await extractVideoMetadataWithCurl(lookupTarget);
+        if (curlMeta) {
+          scrapedMetrics = curlMeta;
+          if (needAuthorFallback && curlMeta.username && contentId) {
+            finalUrl = `https://www.tiktok.com/@${curlMeta.username}/${contentType}/${contentId}`;
+          }
+        } else if (needAuthorFallback && contentId && contentType === 'video') {
+          // Fallback oEmbed (hanya username author, tanpa views/likes)
           try {
             const oembedUrl = `https://www.tiktok.com/oembed?url=https://www.tiktok.com/video/${contentId}`;
             const oembedRes = await fetch(oembedUrl, {
@@ -340,26 +437,26 @@ export async function POST(request: Request) {
       }
     }
 
-    // Cache baru ditulis di sini, SETELAH oEmbed selesai — dan hanya kalau
-    // username + video ID benar-benar sudah lengkap. Kalau oEmbed gagal,
-    // hasil setengah jadi tidak boleh tersimpan permanen.
-    if (hasUsername(finalUrl) && hasVideoId(finalUrl)) {
-      // WAJIB await, jangan fire-and-forget. Kalau response terkirim duluan,
-      // proses bisa selesai sebelum INSERT benar-benar jalan — cache lalu
-      // diam-diam tidak pernah terisi.
-      await writeCache(shortUrl, finalUrl);
-    } else {
-      // Reach ini = kondisi tak terduga. Kalau muncul, jangan simpan apa pun
-      // dan jangan diam: ini yang akan jelas terlihat di log Coolify.
-      console.warn('[expand-tiktok] Resolusi ok tapi URL tidak lengkap, TIDAK di-cache:', {
-        shortUrl,
-        finalUrl,
-        adaUsername: hasUsername(finalUrl),
-        adaVideoId: hasVideoId(finalUrl),
-      });
+    // Cache redirect permanen untuk shortUrl hanya bila username + video ID sudah lengkap
+    if (inputIsShort && !cached) {
+      if (hasUsername(finalUrl) && hasVideoId(finalUrl)) {
+        await writeCache(rawInputUrl, finalUrl);
+      } else {
+        console.warn('[expand-tiktok] Resolusi ok tapi URL tidak lengkap, TIDAK di-cache:', {
+          shortUrl: rawInputUrl,
+          finalUrl,
+          adaUsername: hasUsername(finalUrl),
+          adaVideoId: hasVideoId(finalUrl),
+        });
+      }
     }
 
-    return NextResponse.json({ originalUrl: shortUrl, expandedUrl: finalUrl, cached: false });
+    return NextResponse.json({
+      originalUrl: rawInputUrl,
+      expandedUrl: finalUrl,
+      cached,
+      metrics: scrapedMetrics,
+    });
   } catch (error: any) {
     // Timeout TikTok = dia menahan. Balas 504 supaya client tahu ini rate limit,
     // bukan link rusak. Client juga akan memperlambat otomatis (adaptive delay).

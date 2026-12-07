@@ -414,6 +414,7 @@ export async function getPortalData(campaignId: number) {
       SELECT 
         v.id, v.campaign_creator_id, v.content_uid, v.vt_approval, v.urutan, 
         v.link_video, v.concept, v.sku_id, v.created_at,
+        v.scraped_views, v.scraped_likes, v.scraped_comments, v.scraped_shares, v.scraped_duration, v.scraped_post_time,
         c.username as creator_username
       FROM videos v
       JOIN campaign_creators cc ON v.campaign_creator_id = cc.id
@@ -800,6 +801,7 @@ export async function getPortalData(campaignId: number) {
   //         belum masuk approved (supaya tidak dobel hitung)
   const campaignSkuIds = new Set<number>(skusData.map((sk: any) => Number(sk.id)));
   const allApprovedVideoIds = new Set<string>(calcApprovedOrgVideoUids);
+  const fallbackViewsCountedUids = new Set<string>();
   // Uid dari tabel `videos` yang ternyata LIVESTREAM. Dihitung sebagai live,
   // bukan video (keputusan owner 2 Okt 2026).
   const manualLiveUids = new Set<string>();
@@ -853,11 +855,26 @@ export async function getPortalData(campaignId: number) {
       if (isApproved) {
         allApprovedVideoIds.add(id);
 
+        // Fallback views/likes publik sementara HANYA jika belum masuk laporan resmi TikTok (organic_videos)
+        if (!orgUidMap.has(id) && !fallbackViewsCountedUids.has(id)) {
+          const fbViews = Number(v.scraped_views || 0);
+          const fbLikes = Number(v.scraped_likes || 0);
+          if (fbViews > 0 || fbLikes > 0) {
+            fallbackViewsCountedUids.add(id);
+            calcTotalViews += fbViews;
+            calcTotalLikes += fbLikes;
+            if (perf) {
+              perf.video_views += fbViews;
+              perf.video_likes += fbLikes;
+            }
+          }
+        }
+
         const match = v.link_video ? String(v.link_video).match(/\/video\/(\d+)/) : null;
         const vUid = match ? match[1] : (v.content_uid ? String(v.content_uid).trim() : null);
         let uploadDateStr = vUid ? extractTikTokUploadDate(vUid) : null;
-        if (!uploadDateStr && v.created_at) {
-          uploadDateStr = String(v.created_at).substring(0, 10);
+        if (!uploadDateStr && (v.scraped_post_time || v.created_at)) {
+          uploadDateStr = String(v.scraped_post_time || v.created_at).substring(0, 10);
         }
         if (uploadDateStr) {
           let mStr = uploadDateStr.substring(0, 7);
@@ -1046,15 +1063,17 @@ export async function getPortalData(campaignId: number) {
 
     const alreadyExists = group.videos.some((ex: any) => ex.content_uid && ex.content_uid === uid);
     if (!alreadyExists) {
+      const fbViews = Number(v.scraped_views || 0);
+      const fbLikes = Number(v.scraped_likes || 0);
       const vObj = {
         id: v.id,
         content_uid: uid || v.id,
         creator_username: u,
         link_video: v.link_video,
-        views: orgData ? orgData.views : 0,
-        likes: orgData ? orgData.likes : 0,
+        views: orgData ? orgData.views : fbViews,
+        likes: orgData ? orgData.likes : fbLikes,
         gmv: salesInfo.gmv,
-        post_time: v.created_at,
+        post_time: orgData ? orgData.postTime : (v.scraped_post_time || v.created_at),
         isAuto: false
       };
       group.videos.push(vObj);

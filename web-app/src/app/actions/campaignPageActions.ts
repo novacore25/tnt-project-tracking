@@ -4,7 +4,7 @@ import { db } from '@/db';
 import { sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { requireCampaignAccess } from '@/lib/guards';
-import { parseTikTokCampaignIds } from '@/utils/campaignFilter';
+import { parseTikTokCampaignIds, matchesCampaignTikTokRow } from '@/utils/campaignFilter';
 
 function sqlInList(items: any[]) {
   if (!items || items.length === 0) return sql`(NULL)`;
@@ -310,6 +310,7 @@ export async function fetchDailyPerformancePageDataAction(campaignId: number) {
       db.execute(sql`
         SELECT 
           v.id, v.campaign_creator_id, v.created_at, v.link_video, v.content_uid,
+          v.scraped_views, v.scraped_likes, v.scraped_comments, v.scraped_shares, v.scraped_duration, v.scraped_post_time,
           0 as views, 0 as likes,
           c.username as creator_username
         FROM videos v
@@ -489,7 +490,8 @@ export async function fetchPerformaPageFullDataAction(campaignId: number) {
         ORDER BY cc.id ASC
       `).catch(() => []) as Promise<any[]>,
       db.execute(sql`
-        SELECT v.id, v.campaign_creator_id, v.content_uid, v.vt_approval, v.urutan, v.link_video, v.link_draft, v.concept, v.sku_id, v.created_at
+        SELECT v.id, v.campaign_creator_id, v.content_uid, v.vt_approval, v.urutan, v.link_video, v.link_draft, v.concept, v.sku_id, v.created_at,
+               v.scraped_views, v.scraped_likes, v.scraped_comments, v.scraped_shares, v.scraped_duration, v.scraped_post_time
         FROM videos v
         JOIN campaign_creators cc ON v.campaign_creator_id = cc.id
         WHERE cc.campaign_id = ${campaignId}
@@ -870,6 +872,13 @@ export async function ensureVideoColumns() {
         ALTER TABLE videos ADD COLUMN IF NOT EXISTS content_uid text;
         ALTER TABLE videos ADD COLUMN IF NOT EXISTS sku_id integer;
         ALTER TABLE videos ADD COLUMN IF NOT EXISTS added_by text;
+        ALTER TABLE videos ADD COLUMN IF NOT EXISTS scraped_views bigint DEFAULT 0;
+        ALTER TABLE videos ADD COLUMN IF NOT EXISTS scraped_likes bigint DEFAULT 0;
+        ALTER TABLE videos ADD COLUMN IF NOT EXISTS scraped_comments bigint DEFAULT 0;
+        ALTER TABLE videos ADD COLUMN IF NOT EXISTS scraped_shares bigint DEFAULT 0;
+        ALTER TABLE videos ADD COLUMN IF NOT EXISTS scraped_duration text;
+        ALTER TABLE videos ADD COLUMN IF NOT EXISTS scraped_post_time timestamptz;
+        ALTER TABLE videos ADD COLUMN IF NOT EXISTS scraped_at timestamptz;
       EXCEPTION
         WHEN OTHERS THEN NULL;
       END $$;
@@ -1213,14 +1222,61 @@ export async function bulkVerifyVideoLinksAction(
       if (c.short_url) cacheByShort.set(c.short_url, c);
     });
 
+    // 1b. Fetch existing official TikTok data (`organic_videos`) for these videoIds
+    // Agar link yang SUDAH terkoneksi dengan laporan resmi TikTok tidak di-scrape ulang,
+    // sekaligus langsung mendapat views/likes resmi & fallback creator_username.
+    const filterConfig = await fetchCampaignTikTokFilterConfig(campaignId);
+    const skuSet = new Set<string>(filterConfig.skuProductIds);
+    const tiktokCampaignIdSet = new Set<string>(filterConfig.tiktokIds);
+
+    const connectedOrgMap = new Map<
+      string,
+      { views: number; likes: number; postTime: string | null; durationStr: string | null; creatorUsername: string | null }
+    >();
+    if (videoIds.length > 0) {
+      const orgRows = (await db.execute(sql`
+        SELECT content_uid, creator_username, product_id, campaign_id, tiktok_campaign_id,
+               video_views, video_likes, post_time, duration_str
+        FROM organic_videos
+        WHERE content_uid IN ${sqlInList(videoIds)}
+          AND LOWER(COALESCE(content_type, 'video')) NOT LIKE '%live%'
+      `).catch(() => [])) as any[];
+
+      for (const row of orgRows) {
+        if (!matchesCampaignTikTokRow({ row, campaignId, skuSet, tiktokCampaignIdSet })) continue;
+        const uid = String(row.content_uid || '').trim();
+        if (!uid) continue;
+
+        const views = Number(row.video_views || 0);
+        const likes = Number(row.video_likes || 0);
+        const rawU = String(row.creator_username || '').replace(/^@/, '').toLowerCase().trim();
+        const creatorUsername = rawU && rawU !== 'unknown' ? rawU : null;
+        const postTime = row.post_time ? new Date(row.post_time).toISOString() : null;
+        const durationStr = row.duration_str ? String(row.duration_str) : null;
+
+        const existing = connectedOrgMap.get(uid);
+        if (!existing) {
+          connectedOrgMap.set(uid, { views, likes, postTime, durationStr, creatorUsername });
+        } else {
+          existing.views = Math.max(existing.views, views);
+          existing.likes = Math.max(existing.likes, likes);
+          if (!existing.postTime && postTime) existing.postTime = postTime;
+          if (!existing.durationStr && durationStr) existing.durationStr = durationStr;
+          if (!existing.creatorUsername && creatorUsername) existing.creatorUsername = creatorUsername;
+        }
+      }
+    }
+
     const rawUsernames = items.map(it => {
       const exp = it.expandedUrl || it.originalUrl || '';
       const vId = it.videoId || exp.match(/\/(?:video|photo)\/(\d+)/)?.[1] || '';
       const cached = (vId && cacheByVid.get(vId)) || (it.originalUrl && cacheByShort.get(it.originalUrl));
+      const orgMatch = vId ? connectedOrgMap.get(vId) : undefined;
       const u = it.username
         || exp.match(/tiktok\.com\/@([a-zA-Z0-9_.-]+)\//)?.[1]
         || it.originalUrl?.match(/tiktok\.com\/@([a-zA-Z0-9_.-]+)\//)?.[1]
         || cached?.creator_username
+        || orgMatch?.creatorUsername
         || '';
       return u.trim().toLowerCase();
     }).filter(Boolean);
@@ -1293,11 +1349,13 @@ export async function bulkVerifyVideoLinksAction(
         || '';
       
       const cached = (vId && cacheByVid.get(vId)) || (item.originalUrl && cacheByShort.get(item.originalUrl));
+      const orgMatch = vId ? connectedOrgMap.get(vId) : undefined;
 
       const rawUserMatch = item.username
         || expUrl.match(/tiktok\.com\/@([a-zA-Z0-9_.-]+)\//)?.[1]
         || item.originalUrl?.match(/tiktok\.com\/@([a-zA-Z0-9_.-]+)\//)?.[1]
         || cached?.creator_username
+        || orgMatch?.creatorUsername
         || '';
       const uName = rawUserMatch.toLowerCase().trim();
 
@@ -1412,6 +1470,18 @@ export async function bulkVerifyVideoLinksAction(
         };
       }
 
+      const officialMeta = orgMatch
+        ? {
+            isConnectedOrganic: true,
+            officialViews: orgMatch.views,
+            officialLikes: orgMatch.likes,
+            officialPostTime: orgMatch.postTime,
+            officialDuration: orgMatch.durationStr,
+          }
+        : {
+            isConnectedOrganic: false,
+          };
+
       // Check if creator is already in this campaign
       const ccMatch = ccMap.get(uName);
       if (ccMatch) {
@@ -1427,6 +1497,7 @@ export async function bulkVerifyVideoLinksAction(
           ccId: ccMatch.cc_id,
           creatorId: ccMatch.creator_id,
           canImport: true,
+          ...officialMeta,
         };
       }
 
@@ -1444,6 +1515,7 @@ export async function bulkVerifyVideoLinksAction(
           creatorName: globalMatch.nama_asli,
           creatorId: globalMatch.creator_id,
           canImport: true,
+          ...officialMeta,
         };
       }
 
@@ -1457,6 +1529,7 @@ export async function bulkVerifyVideoLinksAction(
         status: 'ready_new',
         statusText: 'Kreator Baru (Auto-Detect)',
         canImport: true,
+        ...officialMeta,
       };
     });
 
@@ -1475,6 +1548,12 @@ export async function commitBulkImportVideosAction(
     username: string;
     videoId: string;
     skuId?: number | null;
+    scrapedViews?: number;
+    scrapedLikes?: number;
+    scrapedComments?: number;
+    scrapedShares?: number;
+    scrapedDuration?: string | null;
+    scrapedPostTime?: string | null;
   }>,
   addedById?: string,
   picName?: string
@@ -1524,6 +1603,26 @@ export async function commitBulkImportVideosAction(
         skippedCount: cleanItems.length,
         message: 'Semua video sudah ada di database (Dilewati untuk mencegah duplikasi).'
       };
+    }
+
+    // Cek mana yang sudah ada di organic_videos campaign ini (terkoneksi resmi):
+    // untuk yang sudah terkoneksi, kita tidak perlu menyimpan scraped_* sementara.
+    const validVideoIds = validItems.map(it => it.videoId).filter(Boolean);
+    const connectedInOrganicSet = new Set<string>();
+    if (validVideoIds.length > 0) {
+      const filterConfig = await fetchCampaignTikTokFilterConfig(campaignId);
+      const skuSet = new Set<string>(filterConfig.skuProductIds);
+      const tiktokCampaignIdSet = new Set<string>(filterConfig.tiktokIds);
+      const orgRows = (await db.execute(sql`
+        SELECT content_uid, product_id, campaign_id, tiktok_campaign_id
+        FROM organic_videos
+        WHERE content_uid IN ${sqlInList(validVideoIds)}
+          AND LOWER(COALESCE(content_type, 'video')) NOT LIKE '%live%'
+      `).catch(() => [])) as any[];
+      for (const row of orgRows) {
+        if (!matchesCampaignTikTokRow({ row, campaignId, skuSet, tiktokCampaignIdSet })) continue;
+        if (row.content_uid) connectedInOrganicSet.add(String(row.content_uid).trim());
+      }
     }
 
     // Group items by username (lowercase)
@@ -1625,13 +1724,26 @@ export async function commitBulkImportVideosAction(
       for (const item of creatorItems) {
         currentUrutan++;
         const finalUrl = item.expandedUrl || item.originalUrl;
+        const isConnected = connectedInOrganicSet.has(item.videoId);
+        const sViews = isConnected ? 0 : Math.max(0, Math.round(Number(item.scrapedViews) || 0));
+        const sLikes = isConnected ? 0 : Math.max(0, Math.round(Number(item.scrapedLikes) || 0));
+        const sComments = isConnected ? 0 : Math.max(0, Math.round(Number(item.scrapedComments) || 0));
+        const sShares = isConnected ? 0 : Math.max(0, Math.round(Number(item.scrapedShares) || 0));
+        const sDuration = isConnected ? null : (item.scrapedDuration ? String(item.scrapedDuration).trim() : null);
+        const sPostTime = isConnected ? null : (item.scrapedPostTime ? String(item.scrapedPostTime).trim() : null);
+        const hasScraped = !isConnected && (sViews > 0 || sLikes > 0 || sComments > 0 || sShares > 0 || Boolean(sDuration) || Boolean(sPostTime));
+
         await tx.execute(sql`
           INSERT INTO videos (
             campaign_creator_id, urutan, concept, link_video, content_uid, sku_id,
-            vt_approval, added_by
+            vt_approval, added_by,
+            scraped_views, scraped_likes, scraped_comments, scraped_shares,
+            scraped_duration, scraped_post_time, scraped_at
           ) VALUES (
             ${ccId}, ${currentUrutan}, '', ${finalUrl}, ${item.videoId}, ${item.skuId || null},
-            'pending', ${picName || 'PIC'}
+            'pending', ${picName || 'PIC'},
+            ${sViews}, ${sLikes}, ${sComments}, ${sShares},
+            ${sDuration}, ${sPostTime ? sql`${sPostTime}::timestamptz` : sql`NULL`}, ${hasScraped ? sql`NOW()` : sql`NULL`}
           )
         `);
         insertedTotal++;

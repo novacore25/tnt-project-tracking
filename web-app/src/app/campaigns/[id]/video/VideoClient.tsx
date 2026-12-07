@@ -30,6 +30,45 @@ const extractGDriveId = (url: string) => {
   return match ? match[1] : null;
 };
 
+/**
+ * Resolusi metrik video dengan prioritas mutlak pada data resmi TikTok (`organic_videos`),
+ * dan fallback ke metrik publik sementara (`videos.scraped_*`) jika belum terkoneksi.
+ */
+function resolveVideoDisplayMetrics(v: any, vStats: any[], dynamicContentUid: string | null | undefined) {
+  const rawUid = dynamicContentUid ? String(dynamicContentUid).replace(/^video_/, '').trim() : '';
+  const matchingStat = rawUid
+    ? vStats.find((s: any) => {
+        const sUid = s?.content_uid ? String(s.content_uid).replace(/^video_/, '').trim() : '';
+        return s?.content_uid === dynamicContentUid || sUid === rawUid;
+      })
+    : undefined;
+
+  const gmv = Number(matchingStat?.gmv) || 0;
+  const organicViews = Number(matchingStat?.views) || 0;
+  const organicLikes = Number(matchingStat?.likes) || 0;
+  const isOfficialOrganic = Boolean(
+    matchingStat && (matchingStat.in_organic || organicViews > 0 || organicLikes > 0)
+  );
+
+  const scrapedViews = Number(v?.scraped_views) || 0;
+  const scrapedLikes = Number(v?.scraped_likes) || 0;
+  const scrapedComments = Number(v?.scraped_comments) || 0;
+  const scrapedShares = Number(v?.scraped_shares) || 0;
+
+  return {
+    matchingStat,
+    gmv,
+    views: isOfficialOrganic ? organicViews : scrapedViews,
+    likes: isOfficialOrganic ? organicLikes : scrapedLikes,
+    comments: scrapedComments,
+    shares: scrapedShares,
+    durationStr: matchingStat?.duration_str || v?.scraped_duration || null,
+    isOfficialOrganic,
+    isPublicFallback: !isOfficialOrganic && (scrapedViews > 0 || scrapedLikes > 0 || scrapedComments > 0 || scrapedShares > 0),
+    isConnectedOfficial: Boolean(matchingStat && (isOfficialOrganic || gmv > 0)),
+  };
+}
+
 const extractCampaignSnapshot = (creator: any, campaignCreatedAt?: string) => {
   const snaps = creator?.creator_snapshots || [];
   if (snaps.length === 0) return {};
@@ -1432,30 +1471,19 @@ export default function CampaignVideoPage({
 
         const hasContentUid = Boolean(dynamicContentUid);
         
-        let vidGmv = 0;
-        let vidViews = 0;
-        let vidLikes = 0;
+        const resolvedMetrics = resolveVideoDisplayMetrics(v, vStats, dynamicContentUid);
+        const vidGmv = resolvedMetrics.gmv;
+        const vidViews = resolvedMetrics.views;
+        const vidLikes = resolvedMetrics.likes;
         let resolvedSkuId = v.sku_id;
         let isProductLocked = Boolean(v.is_product_locked);
-        
-        if (dynamicContentUid) {
-           const rawUid = dynamicContentUid.replace(/^video_/, '');
-           const matchingStat = vStats.find((s: any) => {
-             const sUid = s.content_uid ? s.content_uid.replace(/^video_/, '') : '';
-             return s.content_uid === dynamicContentUid || sUid === rawUid;
-           });
-           if (matchingStat) {
-               vidGmv = matchingStat.gmv || 0;
-               vidViews = matchingStat.views || 0;
-               vidLikes = matchingStat.likes || 0;
-               if (matchingStat.product_id) {
-                 const matchedSku = skus.find((s: any) => String(s.product_id) === String(matchingStat.product_id) && s.campaign_id === campaignId);
-                 if (matchedSku) {
-                   resolvedSkuId = matchedSku.id;
-                   isProductLocked = true;
-                 }
-               }
-           }
+
+        if (resolvedMetrics.matchingStat?.product_id) {
+          const matchedSku = skus.find((s: any) => String(s.product_id) === String(resolvedMetrics.matchingStat.product_id) && s.campaign_id === campaignId);
+          if (matchedSku) {
+            resolvedSkuId = matchedSku.id;
+            isProductLocked = true;
+          }
         }
 
         if (!resolvedSkuId && cc.assigned_sku_ids && cc.assigned_sku_ids.length === 1) {
@@ -1472,7 +1500,7 @@ export default function CampaignVideoPage({
         // Filter out empty rows that haven't been filled
         if (!v.link_video && !dynamicContentUid && !v.concept) return;
 
-        let effectivePostTime = v.post_time || null;
+        let effectivePostTime = v.post_time || v.scraped_post_time || null;
         if (!effectivePostTime && dynamicContentUid) {
           effectivePostTime = extractTikTokUploadDate(dynamicContentUid);
         }
@@ -1490,6 +1518,10 @@ export default function CampaignVideoPage({
            vidGmv,
            vidViews,
            vidLikes,
+           vidComments: resolvedMetrics.comments,
+           vidShares: resolvedMetrics.shares,
+           vidDurationStr: resolvedMetrics.durationStr,
+           isPublicFallback: resolvedMetrics.isPublicFallback,
            rpm,
            hasContentUid,
            dynamicContentUid
@@ -1846,24 +1878,18 @@ export default function CampaignVideoPage({
         }
       }
 
-      // 4. Cari performa TikTok dari cc._videoStats
+      // 4. Cari performa TikTok dari cc._videoStats (prioritas data resmi, fallback scraped_* saat belum terkoneksi)
       const vStats = cc?._videoStats || [];
       const cUid = v.content_uid ? String(v.content_uid).trim() : '';
       const cUidClean = cUid.replace(/^video_/, '');
       const linkMatch = v.link_video ? v.link_video.match(/video\/(\d+)/) : null;
       const parsedUid = linkMatch ? linkMatch[1] : '';
 
-      const matchedStat = vStats.find((s: any) => {
-        const sUid = String(s.content_uid || '').trim();
-        const sClean = sUid.replace(/^video_/, '');
-        return (cUid && (sUid === cUid || sClean === cUidClean)) ||
-               (parsedUid && (sUid === parsedUid || sClean === parsedUid));
-      });
-
-      const views = Number(matchedStat?.views) || 0;
-      const likes = Number(matchedStat?.likes) || 0;
-      const gmv = Number(matchedStat?.gmv) || 0;
-      const isConnected = Boolean(matchedStat && (views > 0 || likes > 0 || gmv > 0));
+      const resolvedAudit = resolveVideoDisplayMetrics(v, vStats, cUid || parsedUid);
+      const views = resolvedAudit.views;
+      const likes = resolvedAudit.likes;
+      const gmv = resolvedAudit.gmv;
+      const isConnected = resolvedAudit.isConnectedOfficial;
 
       // Cek anomali & penyesuaian tanggal ke tanggal input PIC
       const campaignStartStr = campaign?.start_date ? String(campaign.start_date).substring(0, 10) : null;
@@ -1916,6 +1942,7 @@ export default function CampaignVideoPage({
         likes,
         gmv,
         isConnected,
+        isPublicFallback: resolvedAudit.isPublicFallback,
         isAnomali,
         isNormalizedToInputDate,
         uploadDateWib: isNormalizedToInputDate ? inputDateWib : uploadDateWib,
@@ -2493,24 +2520,12 @@ export default function CampaignVideoPage({
                             const dynamicContentUid = extractedMatch ? extractedMatch[1] : v.content_uid;
                             const hasContentUid = !!dynamicContentUid;
 
-                            // Calculate metrics for this specific video
-                            let vidGmv = 0;
-                            let vidViews = 0;
-                            let vidLikes = 0;
-
-                            if (hasContentUid) {
-                               const vStats = cc._videoStats || [];
-                               const rawUid = dynamicContentUid.replace(/^video_/, '');
-                               const matchingStat = vStats.find((s: any) => {
-                                 const sUid = s.content_uid ? s.content_uid.replace(/^video_/, '') : '';
-                                 return s.content_uid === dynamicContentUid || sUid === rawUid;
-                               });
-                               if (matchingStat) {
-                                  vidGmv = matchingStat.gmv || 0;
-                                  vidViews = matchingStat.views || 0;
-                                  vidLikes = matchingStat.likes || 0;
-                               }
-                            }
+                            // Calculate metrics for this specific video (prioritas TikTok resmi, fallback scraped_* jika belum terkoneksi)
+                            const resolvedCreatorMetrics = resolveVideoDisplayMetrics(v, cc._videoStats || [], dynamicContentUid);
+                            const vidGmv = resolvedCreatorMetrics.gmv;
+                            const vidViews = resolvedCreatorMetrics.views;
+                            const vidLikes = resolvedCreatorMetrics.likes;
+                            const isPublicFallback = resolvedCreatorMetrics.isPublicFallback;
 
                             const rpm = vidViews > 0 ? (vidGmv / vidViews) * 1000 : 0;
                             const erLikes = vidViews > 0 ? Number(((vidLikes / vidViews) * 100).toFixed(2)) : 0;
@@ -2525,19 +2540,11 @@ export default function CampaignVideoPage({
                             let resolvedCreatorSkuId = v.sku_id;
                             let isProductLocked = Boolean(v.is_product_locked);
 
-                            if (hasContentUid) {
-                              const vStats = cc._videoStats || [];
-                              const rawUid = dynamicContentUid.replace(/^video_/, '');
-                              const matchingStat = vStats.find((s: any) => {
-                                const sUid = s.content_uid ? s.content_uid.replace(/^video_/, '') : '';
-                                return s.content_uid === dynamicContentUid || sUid === rawUid;
-                              });
-                              if (matchingStat?.product_id) {
-                                const matchedSku = skus.find((s: any) => String(s.product_id) === String(matchingStat.product_id) && s.campaign_id === campaignId);
-                                if (matchedSku) {
-                                  resolvedCreatorSkuId = matchedSku.id;
-                                  isProductLocked = true;
-                                }
+                            if (resolvedCreatorMetrics.matchingStat?.product_id) {
+                              const matchedSku = skus.find((s: any) => String(s.product_id) === String(resolvedCreatorMetrics.matchingStat.product_id) && s.campaign_id === campaignId);
+                              if (matchedSku) {
+                                resolvedCreatorSkuId = matchedSku.id;
+                                isProductLocked = true;
                               }
                             }
                             if (!resolvedCreatorSkuId && cc.assigned_sku_ids && cc.assigned_sku_ids.length === 1) {
@@ -2697,27 +2704,45 @@ export default function CampaignVideoPage({
                                       </div>
                                     )}
                                     {hasContentUid && (
-                                      <div className="mt-2 grid grid-cols-5 gap-1 bg-slate-50 border border-slate-200 p-2 rounded-md text-xs">
-                                         <div className="text-center">
-                                            <div className="text-slate-400 text-[10px]">Views</div>
-                                            <div className="font-semibold text-slate-700">{vidViews.toLocaleString('id-ID')}</div>
-                                         </div>
-                                         <div className="text-center border-l border-slate-200">
-                                            <div className="text-slate-400 text-[10px]">Likes</div>
-                                            <div className="font-semibold text-slate-700">{vidLikes.toLocaleString('id-ID')}</div>
-                                         </div>
-                                         <div className="text-center border-l border-slate-200">
-                                            <div className="text-slate-400 text-[10px]">GMV</div>
-                                            <div className="font-semibold text-emerald-600 truncate" title={`Rp ${vidGmv.toLocaleString('id-ID')}`}>Rp {vidGmv.toLocaleString('id-ID')}</div>
-                                         </div>
-                                         <div className="text-center border-l border-slate-200" title="GMV Per Mille (Per 1000 Views)">
-                                            <div className="text-slate-400 text-[10px]">GPM</div>
-                                            <div className="font-semibold text-indigo-600 truncate" title={`Rp ${Math.round(rpm).toLocaleString('id-ID')}`}>Rp {Math.round(rpm).toLocaleString('id-ID')}</div>
-                                         </div>
-                                         <div className="text-center border-l border-slate-200" title="Engagement Rate Likes: (Total Likes / Views) * 100">
-                                            <div className="text-slate-400 text-[10px]">ER Likes</div>
-                                            <div className="font-semibold text-rose-600">{erLikes}%</div>
-                                         </div>
+                                      <div className="mt-2 space-y-1">
+                                        {isPublicFallback && (
+                                          <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-sky-700">
+                                            <span
+                                              className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 font-semibold"
+                                              title="Metrik publik sementara saat bulk import; otomatis diganti angka resmi TikTok saat report masuk"
+                                            >
+                                              Publik (Sementara)
+                                            </span>
+                                            {(resolvedCreatorMetrics.comments > 0 || resolvedCreatorMetrics.shares > 0 || resolvedCreatorMetrics.durationStr) && (
+                                              <span className="text-slate-500">
+                                                {resolvedCreatorMetrics.comments.toLocaleString('id-ID')} komen • {resolvedCreatorMetrics.shares.toLocaleString('id-ID')} share
+                                                {resolvedCreatorMetrics.durationStr ? ` • ${resolvedCreatorMetrics.durationStr}` : ''}
+                                              </span>
+                                            )}
+                                          </div>
+                                        )}
+                                        <div className="grid grid-cols-5 gap-1 bg-slate-50 border border-slate-200 p-2 rounded-md text-xs">
+                                           <div className="text-center">
+                                              <div className="text-slate-400 text-[10px]">Views</div>
+                                              <div className="font-semibold text-slate-700">{vidViews.toLocaleString('id-ID')}</div>
+                                           </div>
+                                           <div className="text-center border-l border-slate-200">
+                                              <div className="text-slate-400 text-[10px]">Likes</div>
+                                              <div className="font-semibold text-slate-700">{vidLikes.toLocaleString('id-ID')}</div>
+                                           </div>
+                                           <div className="text-center border-l border-slate-200">
+                                              <div className="text-slate-400 text-[10px]">GMV</div>
+                                              <div className="font-semibold text-emerald-600 truncate" title={`Rp ${vidGmv.toLocaleString('id-ID')}`}>Rp {vidGmv.toLocaleString('id-ID')}</div>
+                                           </div>
+                                           <div className="text-center border-l border-slate-200" title="GMV Per Mille (Per 1000 Views)">
+                                              <div className="text-slate-400 text-[10px]">GPM</div>
+                                              <div className="font-semibold text-indigo-600 truncate" title={`Rp ${Math.round(rpm).toLocaleString('id-ID')}`}>Rp {Math.round(rpm).toLocaleString('id-ID')}</div>
+                                           </div>
+                                           <div className="text-center border-l border-slate-200" title="Engagement Rate Likes: (Total Likes / Views) * 100">
+                                              <div className="text-slate-400 text-[10px]">ER Likes</div>
+                                              <div className="font-semibold text-rose-600">{erLikes}%</div>
+                                           </div>
+                                        </div>
                                       </div>
                                     )}
                                   </div>
@@ -3004,8 +3029,26 @@ export default function CampaignVideoPage({
                         {v.rpm > 0 && <div className="text-[11px] font-semibold text-indigo-600 mt-1 bg-indigo-50 px-2 py-0.5 rounded w-fit border border-indigo-100">GPM: Rp {Math.round(v.rpm).toLocaleString('id-ID')}</div>}
                       </td>
                       <td className="p-4 align-top">
-                        <div className="font-semibold text-slate-700 text-sm">{v.vidViews.toLocaleString('id-ID')} <span className="text-[11px] font-normal text-slate-500">views</span></div>
+                        <div className="font-semibold text-slate-700 text-sm">
+                          {v.vidViews.toLocaleString('id-ID')} <span className="text-[11px] font-normal text-slate-500">views</span>
+                        </div>
                         <div className="text-[12px] text-slate-500 mt-0.5">{v.vidLikes.toLocaleString('id-ID')} <span className="text-[10px]">likes</span></div>
+                        {v.isPublicFallback && (
+                          <div className="mt-1 space-y-0.5">
+                            <span
+                              className="inline-block px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-semibold"
+                              title="Metrik publik sementara saat bulk import; otomatis diganti angka resmi TikTok saat report masuk"
+                            >
+                              Publik (Sementara)
+                            </span>
+                            {(v.vidComments > 0 || v.vidShares > 0 || v.vidDurationStr) && (
+                              <div className="text-[10px] text-slate-400">
+                                {Number(v.vidComments || 0).toLocaleString('id-ID')} komen • {Number(v.vidShares || 0).toLocaleString('id-ID')} share
+                                {v.vidDurationStr ? ` • ${v.vidDurationStr}` : ''}
+                              </div>
+                            )}
+                          </div>
+                        )}
                         {v.vidViews > 0 && (
                           <div className="text-[11px] font-semibold text-rose-600 mt-1 bg-rose-50 px-2 py-0.5 rounded w-fit border border-rose-100" title="Engagement Rate Likes: (Total Likes / Total Views) * 100">
                             ER: {((v.vidLikes / v.vidViews) * 100).toFixed(2)}%
@@ -3352,6 +3395,18 @@ export default function CampaignVideoPage({
                                       Rp {v.gmv.toLocaleString('id-ID')}
                                     </div>
                                   )}
+                                </div>
+                              ) : v.isPublicFallback ? (
+                                <div>
+                                  <span className="inline-block px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 text-[9px] font-semibold mb-0.5">
+                                    Publik (Sementara)
+                                  </span>
+                                  <div className="font-semibold text-slate-700 text-xs">
+                                    {v.views.toLocaleString('id-ID')} <span className="font-normal text-[10px] text-slate-400">views</span>
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    {v.likes.toLocaleString('id-ID')} <span className="text-[10px]">likes</span>
+                                  </div>
                                 </div>
                               ) : (
                                 <span className="text-slate-400 italic text-xs">0 views</span>

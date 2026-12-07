@@ -250,6 +250,10 @@ export function calculateWinningProducts({
         if (!videoMap.has(key)) {
           const vidGmv = uid ? (cSale.uidGmv.get(uid) || 0) : 0;
           const vidSold = uid ? (cSale.uidItemsSold.get(uid) || 0) : 0;
+          const fbViews = Number(dv.scraped_views || 0);
+          const fbLikes = Number(dv.scraped_likes || 0);
+          const fbEr = fbViews > 0 ? Number(((fbLikes / fbViews) * 100).toFixed(2)) : 0;
+          const fbGpm = fbViews > 0 ? Math.round((vidGmv / fbViews) * 1000) : 0;
           const cNo = dv.concept ? String(dv.concept) : null;
           const conceptObj = cNo ? conceptsMapByNo.get(cNo) : null;
 
@@ -257,15 +261,15 @@ export function calculateWinningProducts({
             id: dv.id,
             content_uid: uid,
             link_video: dv.link_video || (uid ? `https://www.tiktok.com/@${cInfo.username}/video/${uid}` : ''),
-            views: 0,
-            likes: 0,
-            er: 0,
+            views: fbViews,
+            likes: fbLikes,
+            er: fbEr,
             itemsSold: vidSold,
             gmv: vidGmv,
-            gpm: 0,
+            gpm: fbGpm,
             concept_no: cNo,
             concept_title: conceptObj?.judul_konsep || null,
-            post_time: dv.created_at || null,
+            post_time: dv.scraped_post_time || dv.created_at || null,
           });
         }
       }

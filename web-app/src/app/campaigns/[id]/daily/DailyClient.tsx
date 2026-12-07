@@ -590,9 +590,9 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
 
           let uploadDateStr = match ? extractTikTokUploadDate(match[1]) : null;
           // Kebijakan toleransi: jika tanggal upload TikTok sebelum campaign start atau tidak valid,
-          // samakan tanggalnya dengan tanggal PIC input (v.created_at) agar tetap masuk performa daily
-          if ((!uploadDateStr || (campaignStartStr && uploadDateStr < campaignStartStr)) && v.created_at) {
-            uploadDateStr = toWIBDateStr(v.created_at);
+          // samakan tanggalnya dengan scraped_post_time atau tanggal PIC input (v.created_at)
+          if ((!uploadDateStr || (campaignStartStr && uploadDateStr < campaignStartStr)) && (v.scraped_post_time || v.created_at)) {
+            uploadDateStr = toWIBDateStr(v.scraped_post_time || v.created_at);
           }
           if ((!uploadDateStr || (campaignStartStr && uploadDateStr < campaignStartStr)) && campaignStartStr) {
             uploadDateStr = campaignStartStr;
@@ -605,10 +605,11 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
             monthStr = '2026-09';
           }
 
-          // Lookup if TikTok sync already has views/likes for this video
+          // Prioritas mutlak: jika sudah ada di laporan resmi TikTok (organic_videos), pakai angka resmi.
+          // Jika belum terkoneksi, fallback ke metrik publik sementara dari tabel videos (`scraped_*`).
           const organicStat = orgVideoStatsMap.get(videoId);
-          const resolvedViews = Math.max(Number(v.views || 0), organicStat?.views || 0);
-          const resolvedLikes = Math.max(Number(v.likes || 0), organicStat?.likes || 0);
+          const resolvedViews = organicStat ? organicStat.views : Number(v.scraped_views || 0);
+          const resolvedLikes = organicStat ? organicStat.likes : Number(v.scraped_likes || 0);
 
           // Jika video ini SUDAH diproses (misal dari organic_videos), jangan tambahkan duplicate count ke bulan lain
           if (processedVideoIdSet.has(videoId)) {

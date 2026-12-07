@@ -46,7 +46,7 @@ export async function getInternalVideoData(campaignId: number, searchKeyword: st
       // akan hilang karena campaign_id-nya NULL.
       db.execute(sql`
         SELECT content_uid, creator_username, product_id, campaign_id, tiktok_campaign_id,
-               video_views as views, video_likes as likes, post_time, content_type
+               video_views as views, video_likes as likes, post_time, content_type, duration_str
         FROM organic_videos
         WHERE campaign_id = ${campaignId}
            OR (product_id IS NOT NULL AND product_id IN (
@@ -114,7 +114,14 @@ export async function getInternalVideoData(campaignId: number, searchKeyword: st
               'content_uid', v.content_uid,
               'sku_id', v.sku_id,
               'added_by', v.added_by,
-              'created_at', v.created_at
+              'created_at', v.created_at,
+              'scraped_views', v.scraped_views,
+              'scraped_likes', v.scraped_likes,
+              'scraped_comments', v.scraped_comments,
+              'scraped_shares', v.scraped_shares,
+              'scraped_duration', v.scraped_duration,
+              'scraped_post_time', v.scraped_post_time,
+              'scraped_at', v.scraped_at
             ) ORDER BY v.urutan ASC)
             FROM videos v WHERE v.campaign_creator_id = cc.id
           ) as videos
@@ -213,9 +220,11 @@ export async function getInternalVideoData(campaignId: number, searchKeyword: st
       if (existing) {
         existing.views = Math.max(existing.views || 0, Number(row.views) || 0);
         existing.likes = Math.max(existing.likes || 0, Number(row.likes) || 0);
+        existing.in_organic = true;
         if (!existing.product_id && row.product_id) existing.product_id = row.product_id;
         if (isLiveContent(row.content_type)) existing.is_live = true;
         if (!existing.post_time && row.post_time) existing.post_time = row.post_time;
+        if (!existing.duration_str && row.duration_str) existing.duration_str = row.duration_str;
       } else {
         list.push({
           content_uid: uid,
@@ -225,6 +234,8 @@ export async function getInternalVideoData(campaignId: number, searchKeyword: st
           gmv: 0,
           is_live: isLiveContent(row.content_type),
           post_time: row.post_time,
+          duration_str: row.duration_str || null,
+          in_organic: true,
         });
       }
     });
@@ -248,6 +259,7 @@ export async function getInternalVideoData(campaignId: number, searchKeyword: st
           views: 0,
           likes: 0,
           is_live: Boolean(row.is_live),
+          in_organic: false,
         });
       }
     });
@@ -277,13 +289,14 @@ export async function getInternalVideoData(campaignId: number, searchKeyword: st
       const resolvedExistingVideos = existingVideos.map((v: any) => {
         let resolvedSkuId = v.sku_id ? Number(v.sku_id) : null;
         let isProductLocked = false;
+        let matchedStat: any = null;
 
         const rawUid = String(v.content_uid || v.link_video?.match(/video\/(\d+)/i)?.[1] || '')
           .replace(/^video_/, '')
           .trim();
 
         if (rawUid) {
-          const matchedStat = statsList.find((s: any) => {
+          matchedStat = statsList.find((s: any) => {
             const sUid = String(s.content_uid || '').replace(/^video_/, '').trim();
             return sUid === rawUid;
           });
@@ -298,6 +311,8 @@ export async function getInternalVideoData(campaignId: number, searchKeyword: st
 
         return {
           ...v,
+          post_time: v.post_time || matchedStat?.post_time || v.scraped_post_time || null,
+          duration_str: matchedStat?.duration_str || v.scraped_duration || null,
           sku_id: resolvedSkuId,
           is_product_locked: isProductLocked,
         };

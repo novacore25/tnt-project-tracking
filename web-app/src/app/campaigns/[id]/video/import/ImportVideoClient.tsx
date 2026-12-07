@@ -45,6 +45,19 @@ export interface StagingVideoItem {
   creatorId?: number;
   canImport: boolean;
   addedAt: string;
+  /** True bila content_uid sudah masuk laporan resmi TikTok (organic_videos). */
+  isConnectedOrganic?: boolean;
+  officialViews?: number;
+  officialLikes?: number;
+  officialPostTime?: string | null;
+  officialDuration?: string | null;
+  /** Metrik publik sementara (dipakai jika belum terkoneksi organic_videos). */
+  scrapedViews?: number;
+  scrapedLikes?: number;
+  scrapedComments?: number;
+  scrapedShares?: number;
+  scrapedDuration?: string | null;
+  scrapedPostTime?: string | null;
 }
 
 export interface CampaignCreatorOption {
@@ -86,6 +99,7 @@ export default function ImportVideoClient({
   // Input state
   const [rawInput, setRawInput] = useState("");
   const [defaultSkuId, setDefaultSkuId] = useState<number | null>(null);
+  const [enablePublicScrape, setEnablePublicScrape] = useState(true);
 
   // Processing state
   const [isProcessing, setIsProcessing] = useState(false);
@@ -180,6 +194,221 @@ export default function ImportVideoClient({
     window.scrollTo({ top: 180, behavior: 'smooth' });
   };
 
+  const applyVerifyResult = (item: StagingVideoItem, res: any, preMetric?: any): StagingVideoItem => {
+    const isConnectedOrganic = Boolean(res.isConnectedOrganic);
+    const next: StagingVideoItem = {
+      ...item,
+      username: res.username || item.username,
+      videoId: res.videoId || item.videoId,
+      expandedUrl: res.expandedUrl || item.expandedUrl,
+      status: res.status as any,
+      statusText: res.statusText,
+      creatorName: res.creatorName,
+      ccId: res.ccId,
+      creatorId: res.creatorId,
+      canImport: res.canImport,
+      expandError: res.expandError || item.expandError,
+      isConnectedOrganic,
+      officialViews: isConnectedOrganic ? Number(res.officialViews || 0) : undefined,
+      officialLikes: isConnectedOrganic ? Number(res.officialLikes || 0) : undefined,
+      officialPostTime: isConnectedOrganic ? (res.officialPostTime || null) : undefined,
+      officialDuration: isConnectedOrganic ? (res.officialDuration || null) : undefined,
+    };
+    if (!isConnectedOrganic && preMetric) {
+      next.scrapedViews = Number(preMetric.views || 0);
+      next.scrapedLikes = Number(preMetric.likes || 0);
+      next.scrapedComments = Number(preMetric.comments || 0);
+      next.scrapedShares = Number(preMetric.shares || 0);
+      next.scrapedDuration = preMetric.durationStr || null;
+      next.scrapedPostTime = preMetric.postTime || null;
+    }
+    if (isConnectedOrganic) {
+      next.scrapedViews = undefined;
+      next.scrapedLikes = undefined;
+      next.scrapedComments = undefined;
+      next.scrapedShares = undefined;
+      next.scrapedDuration = undefined;
+      next.scrapedPostTime = undefined;
+    }
+    return next;
+  };
+
+  /**
+   * Pipeline hemat-request:
+   * 1. Hanya expand short link (`vt/vm/t.tiktok.com`); link panjang yang sudah sesuai langsung diparse.
+   * 2. Cek duplikat `videos` & koneksi `organic_videos` dulu di server (`bulkVerifyVideoLinksAction`).
+   * 3. Hanya scrape metrik publik TikTok untuk item valid yang BELUM ada di `videos` maupun `organic_videos`.
+   */
+  const runExpandVerifyAndScrape = async (
+    seedItems: StagingVideoItem[],
+    baseDelayMs = 2000
+  ): Promise<StagingVideoItem[]> => {
+    const preScrapedMap = new Map<string, any>();
+    const shortTargets = seedItems.filter(it => isShortLink(it.originalUrl));
+    const resolvedById = new Map<string, StagingVideoItem>(seedItems.map(it => [it.id, it]));
+
+    // Phase 1: Expand hanya short link (link panjang yang sudah punya videoId & @username tidak disentuh)
+    if (shortTargets.length > 0) {
+      const EXPAND_BATCH = 3;
+      const MAX_DELAY_MS = 10000;
+      let currentDelay = baseDelayMs;
+      let cleanChunks = 0;
+
+      for (let i = 0; i < shortTargets.length; i += EXPAND_BATCH) {
+        const chunk = shortTargets.slice(i, i + EXPAND_BATCH);
+        const processedChunk = await Promise.all(
+          chunk.map(async (item) => {
+            let finalLink = item.originalUrl;
+            let expandError: string | undefined;
+            try {
+              const res = await fetch('/api/expand-tiktok', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ url: item.originalUrl, fetchMetrics: false })
+              });
+              const data = await res.json();
+              if (res.ok && data.expandedUrl) {
+                finalLink = data.expandedUrl;
+                if (data.metrics) preScrapedMap.set(item.id, data.metrics);
+              } else {
+                expandError = data?.error || `Gagal mengonversi link pendek (HTTP ${res.status})`;
+              }
+            } catch {
+              expandError = "Gagal menghubungi server saat mengonversi link pendek";
+            }
+
+            const usernameMatch = finalLink.match(/@([a-zA-Z0-9_.-]+)/);
+            const videoIdMatch = finalLink.match(/(?:video|photo)\/(\d+)/);
+            return {
+              ...item,
+              expandedUrl: finalLink,
+              username: usernameMatch ? usernameMatch[1].toLowerCase() : item.username,
+              videoId: videoIdMatch ? videoIdMatch[1] : item.videoId,
+              expandError,
+            };
+          })
+        );
+
+        for (const it of processedChunk) resolvedById.set(it.id, it);
+
+        const chunkHadError = processedChunk.some(it => Boolean(it.expandError));
+        if (chunkHadError) {
+          cleanChunks = 0;
+          currentDelay = Math.min(currentDelay * 2, MAX_DELAY_MS);
+        } else {
+          cleanChunks++;
+          if (cleanChunks >= 3 && currentDelay > baseDelayMs) {
+            currentDelay = baseDelayMs;
+            cleanChunks = 0;
+          }
+        }
+
+        setProcessProgress({
+          current: Math.min(i + EXPAND_BATCH, shortTargets.length),
+          total: shortTargets.length,
+          currentUrl: currentDelay > baseDelayMs
+            ? `TikTok menahan, jeda dinaikkan ke ${Math.round(currentDelay / 1000)} detik...`
+            : `Mengonversi short link (${Math.min(i + EXPAND_BATCH, shortTargets.length)}/${shortTargets.length})`
+        });
+
+        if (i + EXPAND_BATCH < shortTargets.length) await delay(currentDelay);
+      }
+    }
+
+    // Phase 2: Cek duplikat Video ID di DB + batch + cek koneksi organic_videos dulu
+    const resolvedList = seedItems.map(it => resolvedById.get(it.id) || it);
+    setProcessProgress({ current: 0, total: resolvedList.length, currentUrl: "Cek duplikat & koneksi TikTok di database..." });
+    const verifyRes = await bulkVerifyVideoLinksAction(campaignId, resolvedList);
+    if (!verifyRes.success || !verifyRes.results) {
+      throw new Error(verifyRes.error || "Gagal memverifikasi batch ke server");
+    }
+
+    const resultMap = new Map(verifyRes.results.map(r => [r.id, r]));
+    let verifiedList = resolvedList.map(item => {
+      const res = resultMap.get(item.id);
+      return res ? applyVerifyResult(item, res, preScrapedMap.get(item.id)) : item;
+    });
+
+    // Phase 3: Scrape metrik publik HANYA untuk item valid yang BELUM ada di `organic_videos` (dan bukan duplikat)
+    if (enablePublicScrape) {
+      const scrapeTargets = verifiedList.filter(
+        it =>
+          it.canImport &&
+          !it.isConnectedOrganic &&
+          Boolean(it.videoId) &&
+          !preScrapedMap.has(it.id) &&
+          !(it.expandedUrl || it.originalUrl).includes('/photo/')
+      );
+
+      if (scrapeTargets.length > 0) {
+        const SCRAPE_BATCH = 2;
+        const SCRAPE_BASE_DELAY = 1800;
+        const MAX_DELAY_MS = 10000;
+        let scrapeDelay = SCRAPE_BASE_DELAY;
+        let cleanScrapeChunks = 0;
+        const scrapedById = new Map<string, any>();
+
+        for (let i = 0; i < scrapeTargets.length; i += SCRAPE_BATCH) {
+          const chunk = scrapeTargets.slice(i, i + SCRAPE_BATCH);
+          const chunkRes = await Promise.all(
+            chunk.map(async (item) => {
+              try {
+                const res = await fetch('/api/expand-tiktok', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ url: item.expandedUrl || item.originalUrl, fetchMetrics: true })
+                });
+                const data = await res.json();
+                return { id: item.id, ok: res.ok, metrics: data?.metrics || null, rateLimited: res.status === 429 || res.status === 504 };
+              } catch {
+                return { id: item.id, ok: false, metrics: null, rateLimited: false };
+              }
+            })
+          );
+
+          for (const r of chunkRes) {
+            if (r.metrics) scrapedById.set(r.id, r.metrics);
+          }
+
+          if (chunkRes.some(r => r.rateLimited || !r.ok)) {
+            cleanScrapeChunks = 0;
+            scrapeDelay = Math.min(scrapeDelay * 2, MAX_DELAY_MS);
+          } else {
+            cleanScrapeChunks++;
+            if (cleanScrapeChunks >= 3 && scrapeDelay > SCRAPE_BASE_DELAY) {
+              scrapeDelay = SCRAPE_BASE_DELAY;
+              cleanScrapeChunks = 0;
+            }
+          }
+
+          setProcessProgress({
+            current: Math.min(i + SCRAPE_BATCH, scrapeTargets.length),
+            total: scrapeTargets.length,
+            currentUrl: `Mengambil views, likes & tgl post publik (${Math.min(i + SCRAPE_BATCH, scrapeTargets.length)}/${scrapeTargets.length})`
+          });
+
+          if (i + SCRAPE_BATCH < scrapeTargets.length) await delay(scrapeDelay);
+        }
+
+        verifiedList = verifiedList.map(item => {
+          const m = scrapedById.get(item.id);
+          if (!m || item.isConnectedOrganic) return item;
+          return {
+            ...item,
+            scrapedViews: Number(m.views || 0),
+            scrapedLikes: Number(m.likes || 0),
+            scrapedComments: Number(m.comments || 0),
+            scrapedShares: Number(m.shares || 0),
+            scrapedDuration: m.durationStr || null,
+            scrapedPostTime: m.postTime || null,
+          };
+        });
+      }
+    }
+
+    return verifiedList;
+  };
+
   // Coba ulang resolusi dan verifikasi untuk semua link yang berstatus error secara langsung
   const handleRetryFailed = async () => {
     const errorItems = stagedItems.filter(i => i.status === 'error');
@@ -188,121 +417,17 @@ export default function ImportVideoClient({
     setIsProcessing(true);
     setProcessProgress({ current: 0, total: errorItems.length, currentUrl: "Memulai pengecekan ulang link error..." });
 
-    const resolvedBatchItems: Array<any> = [];
-
-    const BATCH_SIZE = 3;
-    const BASE_DELAY_MS = 2500; // Jeda sedikit lebih rileks untuk retry
-    const MAX_DELAY_MS = 10000;
-    let currentDelay = BASE_DELAY_MS;
-    let cleanChunks = 0;
-
-    for (let i = 0; i < errorItems.length; i += BATCH_SIZE) {
-      const chunk = errorItems.slice(i, i + BATCH_SIZE);
-
-      const chunkPromises = chunk.map(async (item) => {
-        const link = item.originalUrl;
-        let finalLink = link;
-        let isShort = isShortLink(link);
-        let expandError: string | undefined;
-
-        if (isShort) {
-          try {
-            const res = await fetch('/api/expand-tiktok', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ shortUrl: link })
-            });
-            const data = await res.json();
-            if (res.ok && data.expandedUrl) {
-              finalLink = data.expandedUrl;
-            } else {
-              expandError = data?.error || `Gagal mengonversi link pendek (HTTP ${res.status})`;
-            }
-          } catch (err) {
-            console.error("Gagal expand link:", link, err);
-            expandError = "Gagal menghubungi server saat mengonversi link pendek";
-          }
-        }
-
-        const usernameMatch = finalLink.match(/@([a-zA-Z0-9_.-]+)/);
-        const videoIdMatch = finalLink.match(/(?:video|photo)\/(\d+)/);
-        const username = usernameMatch ? usernameMatch[1].toLowerCase() : item.username;
-        const videoId = videoIdMatch ? videoIdMatch[1] : item.videoId;
-
-        return {
-          id: item.id,
-          originalUrl: link,
-          expandedUrl: finalLink,
-          username,
-          videoId,
-          expandError,
-          skuId: item.skuId ?? defaultSkuId,
-          status: 'ready_new' as const,
-          statusText: 'Sedang diverifikasi...',
-          canImport: false,
-          addedAt: item.addedAt || new Date().toISOString()
-        };
-      });
-
-      const processedChunk = await Promise.all(chunkPromises);
-      resolvedBatchItems.push(...processedChunk);
-
-      const chunkHadError = processedChunk.some(it => Boolean(it.expandError));
-      if (chunkHadError) {
-        cleanChunks = 0;
-        currentDelay = Math.min(currentDelay * 2, MAX_DELAY_MS);
-      } else {
-        cleanChunks++;
-        if (cleanChunks >= 3 && currentDelay > BASE_DELAY_MS) {
-          currentDelay = BASE_DELAY_MS;
-          cleanChunks = 0;
-        }
-      }
-
-      setProcessProgress({
-        current: Math.min(i + BATCH_SIZE, errorItems.length),
-        total: errorItems.length,
-        currentUrl: currentDelay > BASE_DELAY_MS
-          ? `TikTok menahan, jeda dinaikkan ke ${Math.round(currentDelay / 1000)} detik...`
-          : (chunk[0]?.originalUrl || "")
-      });
-
-      if (i + BATCH_SIZE < errorItems.length) {
-        await delay(currentDelay);
-      }
-    }
-
     try {
-      setProcessProgress(prev => ({ ...prev, currentUrl: "Memverifikasi data ke database..." }));
-      const verifyRes = await bulkVerifyVideoLinksAction(campaignId, resolvedBatchItems);
-
-      if (verifyRes.success && verifyRes.results) {
-        const resultMap = new Map(verifyRes.results.map(r => [r.id, r]));
-
-        setStagedItems(prev => prev.map(item => {
-          const res = resultMap.get(item.id);
-          if (res) {
-            return {
-              ...item,
-              username: res.username || item.username,
-              videoId: res.videoId || item.videoId,
-              expandedUrl: (res as any).expandedUrl || item.expandedUrl,
-              status: res.status as any,
-              statusText: res.statusText,
-              creatorName: (res as any).creatorName,
-              ccId: (res as any).ccId,
-              creatorId: (res as any).creatorId,
-              canImport: res.canImport,
-              expandError: (res as any).expandError || item.expandError
-            };
-          }
-          return item;
-        }));
-      } else {
-        alert("Gagal memverifikasi batch ke server: " + (verifyRes.error || "Unknown error"));
-      }
+      const seedItems: StagingVideoItem[] = errorItems.map(item => ({
+        ...item,
+        skuId: item.skuId ?? defaultSkuId,
+        expandError: undefined,
+      }));
+      const verifiedItems = await runExpandVerifyAndScrape(seedItems, 2500);
+      const updatedMap = new Map(verifiedItems.map(it => [it.id, it]));
+      setStagedItems(prev => prev.map(item => updatedMap.get(item.id) || item));
     } catch (err: any) {
-      alert("Terjadi kesalahan saat verifikasi: " + err.message);
+      alert("Terjadi kesalahan saat verifikasi ulang: " + err.message);
     } finally {
       setIsProcessing(false);
       setProcessProgress({ current: 0, total: 0, currentUrl: "" });
@@ -314,73 +439,19 @@ export default function ImportVideoClient({
     const item = stagedItems.find(i => i.id === itemId);
     if (!item || isProcessing) return;
 
+    setIsProcessing(true);
     setStagedItems(prev => prev.map(i => i.id === itemId ? { ...i, statusText: 'Mengecek ulang...' } : i));
 
     try {
-      let finalLink = item.originalUrl;
-      let expandError: string | undefined;
-
-      if (isShortLink(item.originalUrl)) {
-        try {
-          const res = await fetch('/api/expand-tiktok', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ shortUrl: item.originalUrl })
-          });
-          const data = await res.json();
-          if (res.ok && data.expandedUrl) {
-            finalLink = data.expandedUrl;
-          } else {
-            expandError = data?.error || `Gagal mengonversi link pendek (HTTP ${res.status})`;
-          }
-        } catch {
-          expandError = "Gagal menghubungi server saat mengonversi link pendek";
-        }
-      }
-
-      const usernameMatch = finalLink.match(/@([a-zA-Z0-9_.-]+)/);
-      const videoIdMatch = finalLink.match(/(?:video|photo)\/(\d+)/);
-      const username = usernameMatch ? usernameMatch[1].toLowerCase() : item.username;
-      const videoId = videoIdMatch ? videoIdMatch[1] : item.videoId;
-
-      const payloadItem = {
-        id: item.id,
-        originalUrl: item.originalUrl,
-        expandedUrl: finalLink,
-        username,
-        videoId,
-        expandError,
-        skuId: item.skuId,
-        status: 'ready_new' as const,
-        statusText: 'Sedang diverifikasi...',
-        canImport: false,
-        addedAt: item.addedAt
-      };
-
-      const verifyRes = await bulkVerifyVideoLinksAction(campaignId, [payloadItem]);
-      if (verifyRes.success && verifyRes.results?.[0]) {
-        const res = verifyRes.results[0];
-        setStagedItems(prev => prev.map(i => {
-          if (i.id === itemId) {
-            return {
-              ...i,
-              username: res.username || i.username,
-              videoId: res.videoId || i.videoId,
-              expandedUrl: (res as any).expandedUrl || finalLink,
-              status: res.status as any,
-              statusText: res.statusText,
-              creatorName: (res as any).creatorName,
-              ccId: (res as any).ccId,
-              creatorId: (res as any).creatorId,
-              canImport: res.canImport,
-              expandError
-            };
-          }
-          return i;
-        }));
+      const verified = await runExpandVerifyAndScrape([{ ...item, expandError: undefined }], 1000);
+      if (verified[0]) {
+        setStagedItems(prev => prev.map(i => (i.id === itemId ? verified[0] : i)));
       }
     } catch (err: any) {
       alert("Gagal cek ulang link: " + err.message);
+    } finally {
+      setIsProcessing(false);
+      setProcessProgress({ current: 0, total: 0, currentUrl: "" });
     }
   };
 
@@ -437,7 +508,7 @@ export default function ImportVideoClient({
       return;
     }
 
-    // Filter out lines that are already staged by originalUrl
+    // Filter out lines that are already staged by originalUrl or videoId
     const existingOriginalUrls = new Set(stagedItems.map(i => i.originalUrl));
     const existingVideoIds = new Set(stagedItems.map(i => i.videoId).filter(Boolean));
     const newLines = Array.from(new Set(rawLines.filter(l => !existingOriginalUrls.has(l))));
@@ -448,146 +519,38 @@ export default function ImportVideoClient({
     }
 
     setIsProcessing(true);
-    setProcessProgress({ current: 0, total: newLines.length, currentUrl: "Memulai resolusi link..." });
+    setProcessProgress({ current: 0, total: newLines.length, currentUrl: "Memeriksa link yang masuk..." });
 
-    const resolvedBatchItems: Array<{
-      id: string;
-      originalUrl: string;
-      expandedUrl: string;
-      username: string;
-      videoId: string;
-      expandError?: string;
-      skuId: number | null;
-      status: any;
-      statusText: string;
-      canImport: boolean;
-      addedAt: string;
-    }> = [];
-
-    // 3 link per chunk, jeda 2 detik. 50 link = ~40 detik, 500 link = ~7 menit.
-    // Jeda adaptif: kalau ada chunk yang gagal, jeda dikalikan 2 (maks 10 detik)
-    // sampai 3 chunk berturut-turut sukses. Ini reacted to TikTok yang menahan.
-    const BATCH_SIZE = 3;
-    const BASE_DELAY_MS = 2000;
-    const MAX_DELAY_MS = 10000;
-    let currentDelay = BASE_DELAY_MS;
-    let cleanChunks = 0;
-
-    for (let i = 0; i < newLines.length; i += BATCH_SIZE) {
-      const chunk = newLines.slice(i, i + BATCH_SIZE);
-
-      const chunkPromises = chunk.map(async (link) => {
-        let finalLink = link;
-        let isShort = isShortLink(link);
-        let expandError: string | undefined;
-
-        if (isShort) {
-          try {
-            const res = await fetch('/api/expand-tiktok', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ shortUrl: link })
-            });
-            const data = await res.json();
-            if (res.ok && data.expandedUrl) {
-              finalLink = data.expandedUrl;
-            } else {
-              // Simpan alasannya. Tanpa ini item akan ditolak dengan pesan
-              // "Format URL tidak valid" padahal linknya sebenarnya valid.
-              expandError = data?.error || `Gagal mengonversi link pendek (HTTP ${res.status})`;
-            }
-          } catch (err) {
-            console.error("Gagal expand link:", link, err);
-            expandError = "Gagal menghubungi server saat mengonversi link pendek";
-          }
-        }
-
-        const usernameMatch = finalLink.match(/@([a-zA-Z0-9_.-]+)/);
-        const videoIdMatch = finalLink.match(/(?:video|photo)\/(\d+)/);
-        const username = usernameMatch ? usernameMatch[1].toLowerCase() : "";
-        const videoId = videoIdMatch ? videoIdMatch[1] : "";
-
-        const tempId = `stg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    try {
+      const seedItems: StagingVideoItem[] = newLines.map((link) => {
+        const usernameMatch = !isShortLink(link) ? link.match(/@([a-zA-Z0-9_.-]+)/) : null;
+        const videoIdMatch = !isShortLink(link) ? link.match(/(?:video|photo)\/(\d+)/) : null;
+        const parsedUid = videoIdMatch ? videoIdMatch[1] : "";
+        const isLocalBatchDup = Boolean(parsedUid && existingVideoIds.has(parsedUid));
+        if (parsedUid) existingVideoIds.add(parsedUid);
 
         return {
-          id: tempId,
+          id: `stg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
           originalUrl: link,
-          expandedUrl: finalLink,
-          username,
-          videoId,
-          expandError,
+          expandedUrl: link,
+          username: usernameMatch ? usernameMatch[1].toLowerCase() : "",
+          videoId: parsedUid,
           skuId: defaultSkuId,
-          status: 'ready_new' as const,
-          statusText: 'Sedang diverifikasi...',
+          status: isLocalBatchDup ? 'duplicate_batch' : 'ready_new',
+          statusText: isLocalBatchDup ? 'Duplikat dalam antrean staging' : 'Sedang diverifikasi...',
           canImport: false,
           addedAt: new Date().toISOString()
         };
       });
 
-      const processedChunk = await Promise.all(chunkPromises);
-      resolvedBatchItems.push(...processedChunk);
+      const dupLocalItems = seedItems.filter(it => it.status === 'duplicate_batch');
+      const toVerifyItems = seedItems.filter(it => it.status !== 'duplicate_batch');
+      const verifiedItems = toVerifyItems.length > 0
+        ? await runExpandVerifyAndScrape(toVerifyItems, 2000)
+        : [];
 
-      // Jeda adaptif: kalau ada link di chunk ini yang gagal (timeout / 429),
-      // TikTok sedang menahan -> perlambat. Kalau 3 chunk berturut-turut bersih,
-      // kembali ke jeda normal.
-      const chunkHadError = processedChunk.some(it => Boolean(it.expandError));
-      if (chunkHadError) {
-        cleanChunks = 0;
-        currentDelay = Math.min(currentDelay * 2, MAX_DELAY_MS);
-      } else {
-        cleanChunks++;
-        if (cleanChunks >= 3 && currentDelay > BASE_DELAY_MS) {
-          currentDelay = BASE_DELAY_MS;
-          cleanChunks = 0;
-        }
-      }
-
-      setProcessProgress({
-        current: Math.min(i + BATCH_SIZE, newLines.length),
-        total: newLines.length,
-        currentUrl: currentDelay > BASE_DELAY_MS
-          ? `TikTok menahan, jeda dinaikkan ke ${Math.round(currentDelay / 1000)} detik...`
-          : (chunk[0] || "")
-      });
-
-      if (i + BATCH_SIZE < newLines.length) {
-        await delay(currentDelay);
-      }
-    }
-
-    // Now run server verification against DB for all resolved items
-    try {
-      setProcessProgress(prev => ({ ...prev, currentUrl: "Memverifikasi data ke database..." }));
-      const verifyRes = await bulkVerifyVideoLinksAction(campaignId, resolvedBatchItems);
-
-      if (verifyRes.success && verifyRes.results) {
-        const resultMap = new Map(verifyRes.results.map(r => [r.id, r]));
-
-        const verifiedItems: StagingVideoItem[] = resolvedBatchItems.map(item => {
-          const res = resultMap.get(item.id);
-          if (res) {
-            return {
-              ...item,
-              username: res.username || item.username,
-              videoId: res.videoId || item.videoId,
-              expandedUrl: (res as any).expandedUrl || item.expandedUrl,
-              status: res.status as any,
-              statusText: res.statusText,
-              creatorName: (res as any).creatorName,
-              ccId: (res as any).ccId,
-              creatorId: (res as any).creatorId,
-              canImport: res.canImport
-            };
-          }
-          return item;
-        });
-
-        // Append to staging items
-        setStagedItems(prev => [...prev, ...verifiedItems]);
-        setRawInput(""); // Clear textarea for next paste batch!
-      } else {
-        alert("Gagal memverifikasi batch ke server: " + (verifyRes.error || "Unknown error"));
-      }
+      setStagedItems(prev => [...prev, ...verifiedItems, ...dupLocalItems]);
+      setRawInput(""); // Clear textarea for next paste batch!
     } catch (err: any) {
       alert("Terjadi kesalahan saat verifikasi: " + err.message);
     } finally {
@@ -596,7 +559,7 @@ export default function ImportVideoClient({
     }
   };
 
-  // Re-verify all staged items against current DB
+  // Re-verify all staged items against current DB (termasuk upgrade ke data TikTok resmi jika sudah masuk)
   const handleReverifyAll = async () => {
     if (stagedItems.length === 0 || isReverifying) return;
     setIsReverifying(true);
@@ -605,24 +568,9 @@ export default function ImportVideoClient({
       const verifyRes = await bulkVerifyVideoLinksAction(campaignId, stagedItems);
       if (verifyRes.success && verifyRes.results) {
         const resultMap = new Map(verifyRes.results.map(r => [r.id, r]));
-
         setStagedItems(prev => prev.map(item => {
           const res = resultMap.get(item.id);
-          if (res) {
-            return {
-              ...item,
-              username: res.username || item.username,
-              videoId: res.videoId || item.videoId,
-              expandedUrl: (res as any).expandedUrl || item.expandedUrl,
-              status: res.status as any,
-              statusText: res.statusText,
-              creatorName: (res as any).creatorName,
-              ccId: (res as any).ccId,
-              creatorId: (res as any).creatorId,
-              canImport: res.canImport
-            };
-          }
-          return item;
+          return res ? applyVerifyResult(item, res) : item;
         }));
       }
     } catch (err: any) {
@@ -654,22 +602,7 @@ export default function ImportVideoClient({
         const verifyRes = await bulkVerifyVideoLinksAction(campaignId, [targetItem]);
         if (verifyRes.success && verifyRes.results?.[0]) {
           const res = verifyRes.results[0];
-          setStagedItems(prev => prev.map(item => {
-            if (item.id === id) {
-              return {
-                ...item,
-                username: res.username || item.username,
-                videoId: res.videoId || item.videoId,
-                status: res.status as any,
-                statusText: res.statusText,
-                creatorName: (res as any).creatorName,
-                ccId: (res as any).ccId,
-                creatorId: (res as any).creatorId,
-                canImport: res.canImport
-              };
-            }
-            return item;
-          }));
+          setStagedItems(prev => prev.map(item => (item.id === id ? applyVerifyResult(item, res) : item)));
         }
       } catch (err) {
         console.error("Gagal verifikasi kreator terpilih:", err);
@@ -737,7 +670,13 @@ export default function ImportVideoClient({
         expandedUrl: item.expandedUrl,
         username: item.username,
         videoId: item.videoId,
-        skuId: item.skuId
+        skuId: item.skuId,
+        scrapedViews: item.isConnectedOrganic ? 0 : item.scrapedViews,
+        scrapedLikes: item.isConnectedOrganic ? 0 : item.scrapedLikes,
+        scrapedComments: item.isConnectedOrganic ? 0 : item.scrapedComments,
+        scrapedShares: item.isConnectedOrganic ? 0 : item.scrapedShares,
+        scrapedDuration: item.isConnectedOrganic ? null : item.scrapedDuration,
+        scrapedPostTime: item.isConnectedOrganic ? null : item.scrapedPostTime,
       }));
 
       const res = await commitBulkImportVideosAction(
@@ -900,7 +839,7 @@ export default function ImportVideoClient({
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <div className="text-xs text-slate-500">
+              <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500">
                 {rawInput.trim() ? (
                   <span>
                     Terdeteksi: <b>{rawInput.split("\n").filter(l => l.trim()).length}</b> link
@@ -908,6 +847,16 @@ export default function ImportVideoClient({
                 ) : (
                   <span>Belum ada link yang dimasukkan</span>
                 )}
+                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-700 font-medium bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={enablePublicScrape}
+                    onChange={(e) => setEnablePublicScrape(e.target.checked)}
+                    disabled={isProcessing}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>Ambil Views &amp; Tgl Post Publik (khusus video yang belum terkoneksi TikTok)</span>
+                </label>
               </div>
 
               <div className="flex items-center gap-2">
@@ -1138,6 +1087,7 @@ export default function ImportVideoClient({
                     <th className="p-3">Video URL & TikTok Link</th>
                     <th className="p-3">Kreator</th>
                     <th className="p-3">Video ID</th>
+                    <th className="p-3">Performa &amp; Tgl Post</th>
                     <th className="p-3">SKU Produk</th>
                     <th className="p-3">Status Verifikasi</th>
                     <th className="p-3 text-center w-16">Aksi</th>
@@ -1146,7 +1096,7 @@ export default function ImportVideoClient({
                 <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
                   {filteredItems.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="p-8 text-center text-slate-400">
+                      <td colSpan={8} className="p-8 text-center text-slate-400">
                         {stagedItems.length === 0
                           ? "Belum ada link di antrean staging. Paste link TikTok pada box di atas untuk memulai."
                           : "Tidak ada data yang cocok dengan filter yang dipilih."}
@@ -1242,6 +1192,44 @@ export default function ImportVideoClient({
                               </span>
                             ) : (
                               <span className="text-slate-400 italic text-[11px]">-</span>
+                            )}
+                          </td>
+                          <td className="p-3 min-w-[165px]">
+                            {item.isConnectedOrganic ? (
+                              <div className="space-y-0.5">
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
+                                  TikTok Resmi
+                                </span>
+                                <div className="text-[11px] font-semibold text-slate-800">
+                                  {Number(item.officialViews || 0).toLocaleString('id-ID')} views • {Number(item.officialLikes || 0).toLocaleString('id-ID')} likes
+                                </div>
+                                {(item.officialPostTime || item.officialDuration) && (
+                                  <div className="text-[10px] text-slate-500">
+                                    {item.officialPostTime ? new Date(item.officialPostTime).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : ''}
+                                    {item.officialDuration ? ` • ${item.officialDuration}` : ''}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (Number(item.scrapedViews || 0) > 0 || Number(item.scrapedLikes || 0) > 0 || item.scrapedPostTime || item.scrapedDuration) ? (
+                              <div className="space-y-0.5">
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-semibold">
+                                  Publik (Sementara)
+                                </span>
+                                <div className="text-[11px] font-semibold text-slate-800">
+                                  {Number(item.scrapedViews || 0).toLocaleString('id-ID')} views • {Number(item.scrapedLikes || 0).toLocaleString('id-ID')} likes
+                                </div>
+                                <div className="text-[10px] text-slate-500">
+                                  {Number(item.scrapedComments || 0).toLocaleString('id-ID')} komen • {Number(item.scrapedShares || 0).toLocaleString('id-ID')} share
+                                  {item.scrapedDuration ? ` • ${item.scrapedDuration}` : ''}
+                                </div>
+                                {item.scrapedPostTime && (
+                                  <div className="text-[10px] text-slate-400">
+                                    Post: {new Date(item.scrapedPostTime).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-slate-400 text-[11px]">-</span>
                             )}
                           </td>
                           <td className="p-3">
