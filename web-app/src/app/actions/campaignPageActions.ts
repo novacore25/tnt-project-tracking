@@ -1985,11 +1985,19 @@ export async function updateExistingVideosScrapedMetricsAction(
 // ============================================================
 // LISTING PAGE - COUNTS & RECAP
 // ============================================================
-export async function fetchCampaignCreatorCountsAction(campaignId: number) {
+export async function fetchCampaignCreatorCountsAction(
+  campaignId: number,
+  sowMode: 'all' | 'video' | 'live' = 'all'
+) {
   try {
     const filterConfig = await fetchCampaignTikTokFilterConfig(campaignId);
     const ovWhere = buildCampaignTikTokWhereSql('ov', campaignId, filterConfig);
     const salesWhere = buildCampaignTikTokWhereSql('s', campaignId, filterConfig, true);
+    const sowWhere = sowMode === 'video'
+      ? sql` AND COALESCE(cc.qty_vt, 0) >= 1`
+      : sowMode === 'live'
+        ? sql` AND COALESCE(cc.qty_live, 0) >= 1`
+        : sql``;
 
     const rows = await db.execute(sql`
       WITH active_usernames AS (
@@ -2039,7 +2047,7 @@ export async function fetchCampaignCreatorCountsAction(campaignId: number) {
         COUNT(*) FILTER (WHERE cc.approval = 'approved' AND acc.id IS NOT NULL) as active_approved
       FROM campaign_creators cc
       LEFT JOIN active_cc_ids acc ON cc.id = acc.id
-      WHERE cc.campaign_id = ${campaignId}
+      WHERE cc.campaign_id = ${campaignId}${sowWhere}
     `) as any[];
     const r = rows[0] || {};
     const approved = Number(r.approved || 0);
@@ -2061,14 +2069,22 @@ export async function fetchCampaignCreatorCountsAction(campaignId: number) {
   }
 }
 
-export async function fetchCampaignCreatorsRecapAction(campaignId: number) {
+export async function fetchCampaignCreatorsRecapAction(
+  campaignId: number,
+  sowMode: 'all' | 'video' | 'live' = 'all'
+) {
   try {
+    const sowWhere = sowMode === 'video'
+      ? sql` AND COALESCE(cc.qty_vt, 0) >= 1`
+      : sowMode === 'live'
+        ? sql` AND COALESCE(cc.qty_live, 0) >= 1`
+        : sql``;
     const data = await db.execute(sql`
       SELECT cc.id, cc.approval, cc.approved_at, cc.not_approved_at, cc.created_at, cc.added_by, cc.tier, cc.creator_id,
              c.username
       FROM campaign_creators cc
       LEFT JOIN creators c ON cc.creator_id = c.id
-      WHERE cc.campaign_id = ${campaignId}
+      WHERE cc.campaign_id = ${campaignId}${sowWhere}
       ORDER BY cc.id ASC
     `) as any[];
     return { success: true, data: data || [] };
@@ -2323,15 +2339,19 @@ export async function fetchListingPagePaginatedAction(params: {
   pendingWithVideoFilter?: boolean;
   unattributedFilter?: boolean;
   activeContentFilter?: 'all' | 'active' | 'inactive';
+  sowMode?: 'all' | 'video' | 'live';
 }) {
   const {
     campaignId, pageNum, pageSize = 40,
     statusFilter, tierFilter, levelFilter, nicheFilter, addedByFilter, actionByFilter,
     contentTypeFilter, conceptFilter, search, actionDateFilter,
-    notesFilter, pendingWithVideoFilter, unattributedFilter, activeContentFilter
+    notesFilter, pendingWithVideoFilter, unattributedFilter, activeContentFilter, sowMode
   } = params;
   const offset = pageNum * pageSize;
   const conditions: any[] = [sql`cc.campaign_id = ${campaignId}`];
+
+  if (sowMode === 'video') conditions.push(sql`COALESCE(cc.qty_vt, 0) >= 1`);
+  if (sowMode === 'live') conditions.push(sql`COALESCE(cc.qty_live, 0) >= 1`);
   
   if (statusFilter && statusFilter !== 'all') conditions.push(sql`cc.approval = ${statusFilter}`);
   if (tierFilter) conditions.push(sql`(cc.tier ILIKE ${'%' + tierFilter + '%'} OR EXISTS (SELECT 1 FROM creator_snapshots cs WHERE cs.creator_id = cc.creator_id AND cs.tier ILIKE ${'%' + tierFilter + '%'} LIMIT 1))`);

@@ -423,6 +423,7 @@ function CampaignListingContent() {
   // New Multidimensional Filters
   const [filterTier, setFilterTier] = useState<string>('');
   const [filterContentType, setFilterContentType] = useState<string>('');
+  const [sowMode, setSowMode] = useState<'all' | 'video' | 'live'>('all');
   const [filterLevel, setFilterLevel] = useState<string>('');
   const [filterNiche, setFilterNiche] = useState<string>('');
   const [filterAddedBy, setFilterAddedBy] = useState<string>('');
@@ -934,7 +935,7 @@ function CampaignListingContent() {
     let hasRpcSucceeded = false;
     if (!filterActionDate) {
       try {
-        const res = await fetchCampaignCreatorCountsAction(campaignId);
+        const res = await fetchCampaignCreatorCountsAction(campaignId, sowMode);
         if (res.success) {
           setCounts({
             approved: Number(res.approved || 0),
@@ -954,7 +955,7 @@ function CampaignListingContent() {
 
     // 2. Fetch recap data
     setRecapLoadingProgress(0);
-    const recapRes = await fetchCampaignCreatorsRecapAction(campaignId);
+    const recapRes = await fetchCampaignCreatorsRecapAction(campaignId, sowMode);
     let allRecapData: any[] = recapRes.data || [];
     setRecapLoadingProgress(allRecapData.length);
 
@@ -1035,7 +1036,7 @@ function CampaignListingContent() {
     }
 
     setRawRecapData(deduplicatedData);
-  }, [campaignId, filterActionDate]);
+  }, [campaignId, filterActionDate, sowMode]);
 
   useEffect(() => {
     let filteredData = rawRecapData;
@@ -1150,6 +1151,7 @@ function CampaignListingContent() {
         pendingWithVideoFilter: filterPendingWithVideo || undefined,
         unattributedFilter: filterUnattributed || undefined,
         activeContentFilter: filterActiveContent !== 'all' ? filterActiveContent : undefined,
+        sowMode: sowMode !== 'all' ? sowMode : undefined,
       });
 
       if (currentFetchId !== fetchIdRef.current) return;
@@ -1270,12 +1272,12 @@ function CampaignListingContent() {
          setIsLoading(false);
       }
     }
-  }, [campaignId, filterType, statusFilter, debouncedSearch, sortConfig, filterTier, filterLevel, filterNiche, filterAddedBy, filterActionBy, filterPendingWithVideo, filterUnattributed, filterContentType, filterNotes, filterConcept, filterActionDate, filterActiveContent]);
+  }, [campaignId, filterType, statusFilter, debouncedSearch, sortConfig, filterTier, filterLevel, filterNiche, filterAddedBy, filterActionBy, filterPendingWithVideo, filterUnattributed, filterContentType, filterNotes, filterConcept, filterActionDate, filterActiveContent, sowMode]);
 
   useEffect(() => {
     setPage(0);
     fetchListing(0, true);
-  }, [campaignId, filterType, statusFilter, debouncedSearch, sortConfig, filterTier, filterLevel, filterNiche, filterAddedBy, filterActionBy, filterPendingWithVideo, filterUnattributed, filterContentType, filterNotes, filterConcept, filterActionDate, filterActiveContent]);
+  }, [campaignId, filterType, statusFilter, debouncedSearch, sortConfig, filterTier, filterLevel, filterNiche, filterAddedBy, filterActionBy, filterPendingWithVideo, filterUnattributed, filterContentType, filterNotes, filterConcept, filterActionDate, filterActiveContent, sowMode]);
 
   const handleLoadMore = () => {
     const next = page + 1;
@@ -2057,8 +2059,40 @@ function CampaignListingContent() {
       </div>
 
       <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm mb-[24px]">
-        <div className="flex items-center gap-2 mb-2">
-          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Multi-dimensional Filter</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Switch Kreator SOW:</span>
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+              <button
+                type="button"
+                onClick={() => setSowMode('all')}
+                className={`px-3 py-1 text-xs font-semibold rounded-md transition-all ${sowMode === 'all' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
+              >
+                Semua
+              </button>
+              <button
+                type="button"
+                onClick={() => setSowMode('video')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-md transition-all ${sowMode === 'video' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-indigo-700'}`}
+                title="Tampilkan & hitung kreator dengan SOW VT >= 1"
+              >
+                <span className={`w-2 h-2 rounded-full ${sowMode === 'video' ? 'bg-indigo-200' : 'bg-indigo-500'}`} />
+                Video (VT ≥ 1)
+              </button>
+              <button
+                type="button"
+                onClick={() => setSowMode('live')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-md transition-all ${sowMode === 'live' ? 'bg-rose-600 text-white shadow-xs' : 'text-slate-600 hover:text-rose-700'}`}
+                title="Tampilkan & hitung kreator dengan SOW Live >= 1"
+              >
+                <span className={`w-2 h-2 rounded-full ${sowMode === 'live' ? 'bg-rose-200' : 'bg-rose-500'}`} />
+                Live (Live ≥ 1)
+              </button>
+            </div>
+          </div>
+          <span className="text-[11px] text-slate-400">
+            {sowMode === 'all' ? 'Menampilkan semua kreator' : sowMode === 'video' ? 'Menyaring & menghitung khusus kreator SOW VT ≥ 1' : 'Menyaring & menghitung khusus kreator SOW Live ≥ 1'}
+          </span>
         </div>
         <div className="flex flex-wrap gap-3">
           <select value={filterTier} onChange={(e) => setFilterTier(e.target.value)} className="select !mb-0 min-w-[120px] md:w-auto flex-1 text-sm py-1.5">
@@ -2179,10 +2213,11 @@ function CampaignListingContent() {
               Uncheck All ({selectedCreators.size})
             </button>
           )}
-          {(statusFilter !== 'all' || filterTier || filterLevel || filterNiche || filterAddedBy || filterActionBy || filterPendingWithVideo || filterUnattributed || filterContentType || filterConcept || filterActionDate || filterActiveContent !== 'all') && (
+          {(statusFilter !== 'all' || sowMode !== 'all' || filterTier || filterLevel || filterNiche || filterAddedBy || filterActionBy || filterPendingWithVideo || filterUnattributed || filterContentType || filterConcept || filterActionDate || filterActiveContent !== 'all') && (
             <button 
               onClick={() => {
                 setStatusFilter('all');
+                setSowMode('all');
                 setFilterTier('');
                 setFilterLevel('');
                 setFilterNiche('');
