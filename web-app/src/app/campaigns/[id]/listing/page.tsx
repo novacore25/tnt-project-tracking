@@ -2059,40 +2059,8 @@ function CampaignListingContent() {
       </div>
 
       <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm mb-[24px]">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Switch Kreator SOW:</span>
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
-              <button
-                type="button"
-                onClick={() => setSowMode('all')}
-                className={`px-3 py-1 text-xs font-semibold rounded-md transition-all ${sowMode === 'all' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
-              >
-                Semua
-              </button>
-              <button
-                type="button"
-                onClick={() => setSowMode('video')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-md transition-all ${sowMode === 'video' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-indigo-700'}`}
-                title="Tampilkan & hitung kreator dengan SOW VT >= 1"
-              >
-                <span className={`w-2 h-2 rounded-full ${sowMode === 'video' ? 'bg-indigo-200' : 'bg-indigo-500'}`} />
-                Video (VT ≥ 1)
-              </button>
-              <button
-                type="button"
-                onClick={() => setSowMode('live')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-md transition-all ${sowMode === 'live' ? 'bg-rose-600 text-white shadow-xs' : 'text-slate-600 hover:text-rose-700'}`}
-                title="Tampilkan & hitung kreator dengan SOW Live >= 1"
-              >
-                <span className={`w-2 h-2 rounded-full ${sowMode === 'live' ? 'bg-rose-200' : 'bg-rose-500'}`} />
-                Live (Live ≥ 1)
-              </button>
-            </div>
-          </div>
-          <span className="text-[11px] text-slate-400">
-            {sowMode === 'all' ? 'Menampilkan semua kreator' : sowMode === 'video' ? 'Menyaring & menghitung khusus kreator SOW VT ≥ 1' : 'Menyaring & menghitung khusus kreator SOW Live ≥ 1'}
-          </span>
+        <div className="flex items-center gap-2 mb-2">
+          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Multi-dimensional Filter</span>
         </div>
         <div className="flex flex-wrap gap-3">
           <select value={filterTier} onChange={(e) => setFilterTier(e.target.value)} className="select !mb-0 min-w-[120px] md:w-auto flex-1 text-sm py-1.5">
@@ -2785,6 +2753,42 @@ function CampaignListingContent() {
           </div>
         </div>
       )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-4 py-2.5 rounded-xl border border-slate-200 shadow-xs mb-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="text-xs font-semibold text-slate-600">Tampilkan Kreator SOW:</span>
+          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+            <button
+              type="button"
+              onClick={() => setSowMode('all')}
+              className={`px-3 py-1 text-xs font-semibold rounded-md transition-all ${sowMode === 'all' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
+            >
+              Semua
+            </button>
+            <button
+              type="button"
+              onClick={() => setSowMode('video')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-md transition-all ${sowMode === 'video' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-indigo-700'}`}
+              title="Tampilkan & hitung kreator dengan SOW VT >= 1"
+            >
+              <span className={`w-2 h-2 rounded-full ${sowMode === 'video' ? 'bg-indigo-200' : 'bg-indigo-500'}`} />
+              Video (VT ≥ 1)
+            </button>
+            <button
+              type="button"
+              onClick={() => setSowMode('live')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-md transition-all ${sowMode === 'live' ? 'bg-rose-600 text-white shadow-xs' : 'text-slate-600 hover:text-rose-700'}`}
+              title="Tampilkan & hitung kreator dengan SOW Live >= 1"
+            >
+              <span className={`w-2 h-2 rounded-full ${sowMode === 'live' ? 'bg-rose-200' : 'bg-rose-500'}`} />
+              Live (Live ≥ 1)
+            </button>
+          </div>
+        </div>
+        <span className="text-xs text-slate-500">
+          {sowMode === 'all' ? 'Semua kreator (VT & Live)' : sowMode === 'video' ? 'Filter aktif: SOW VT ≥ 1 (termasuk kreator VT + Live)' : 'Filter aktif: SOW Live ≥ 1 (termasuk kreator VT + Live)'}
+        </span>
+      </div>
 
       <div className="tbl-wrap">
         <table className="w-full">
