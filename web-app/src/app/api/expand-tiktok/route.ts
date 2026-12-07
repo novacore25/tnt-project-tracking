@@ -18,6 +18,12 @@ const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
   '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
+// iPhone Safari UA membuat TikTok mengembalikan halaman SSR penuh beserta
+// objek video (`stats`, `duration`, `createTime`, `statusCode`) tanpa harus lewat TikWM.
+const IPHONE_UA =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 ' +
+  '(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
+
 const TIMEOUT_MS = 10_000;
 
 // ============================================================
@@ -25,20 +31,9 @@ const TIMEOUT_MS = 10_000;
 // ============================================================
 // Setiap panggilan route ini = 1 request outbound ke TikTok dari IP
 // server kita. Tanpa batas, route ini bisa dipakai bot untuk menembak
-// TikTok terus-menerus. Kalau IP kita kena ban, fitur import video
-// PIC ikut mati.
-//
-// Batas 120/menit chosen karena client legitimate mengirim 3 link per
-// ~2,5 detik (lihat BATCH_SIZE + delay di ImportVideoClient.tsx),
-// jadi batch 500 link = ~72 request/menit. 120 memberi headroom tanpa
-// membiarkan abuse.
-//
-// CATATAN: in-memory, jadi reset kalau server restart / multi-instance.
-// Coolify saat ini 1 container jadi cukup. Kalau nanti di-scale ke lebih
-// dari 1 instance, pindahkan ke tabel atau Redis.
-// ============================================================
+// TikTok terus-menerus.
 const WINDOW_MS = 60_000;
-const MAX_REQUESTS_PER_WINDOW = 120;
+const MAX_REQUESTS_PER_WINDOW = 300;
 
 const hitLog = new Map<string, number[]>();
 
@@ -285,52 +280,94 @@ async function fetchVideoMetadataFromTikwm(
 }
 
 async function fetchTikTokHtmlMetadata(
-  url: string
-): Promise<{ metrics: TikTokPublicMetrics | null; error?: string }> {
+  url: string,
+  targetContentId?: string
+): Promise<{ metrics: TikTokPublicMetrics | null; error?: string; permanentUnavailable?: boolean }> {
   try {
+    // Kirim hanya User-Agent iPhone Safari agar TikTok membalas SSR payload lengkap (~400 KB)
     const res = await fetch(url, {
       redirect: 'follow',
       headers: {
-        'User-Agent': UA,
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
+        'User-Agent': IPHONE_UA,
       },
       signal: AbortSignal.timeout(8000),
       cache: 'no-store',
     });
 
     if (!res.ok) {
-      return { metrics: null, error: `HTML TikTok HTTP ${res.status}` };
+      return { metrics: null, error: `TikTok HTTP ${res.status}` };
     }
 
     const html = await res.text();
     if (!html || !html.trim()) {
-      return { metrics: null, error: 'HTML TikTok: respons kosong' };
+      return { metrics: null, error: 'TikTok HTML: respons kosong' };
+    }
+
+    // Bidik blok JSON item milik videoId target agar tidak tertukar video rekomendasi lain di halaman
+    let itemBlock = html;
+    if (targetContentId) {
+      const exactIdx = html.indexOf(`"id":"${targetContentId}","desc":`);
+      const idIdx = exactIdx !== -1 ? exactIdx : html.indexOf(`"id":"${targetContentId}"`);
+      if (idIdx !== -1) {
+        itemBlock = html.slice(idIdx, idIdx + 14_000);
+      }
     }
 
     const uMatch =
-      html.match(/"author":\{"id":.*?"uniqueId":"([^"]+)"/) ||
-      html.match(/"uniqueId":"([^"]+)"/);
+      itemBlock.match(/"author":\{"id":[^}]*?"uniqueId":"([^"]+)"/) ||
+      itemBlock.match(/"uniqueId":"([^"]+)"/);
     const username = uMatch?.[1] ? uMatch[1].toLowerCase().trim() : null;
 
-    const readNumField = (key: string) => {
-      const m = html.match(new RegExp(`"${key}"\\s*:\\s*"?(\\d+)"?`));
+    const statsBlock = itemBlock.match(/"stats":(\{[^}]+\})/)?.[1] || itemBlock;
+    const readStatsNum = (key: string) => {
+      const m = statsBlock.match(new RegExp(`"${key}"\\s*:\\s*"?(\\d+)"?`));
       return m?.[1] ? Number(m[1]) : 0;
     };
 
-    const views = readNumField('playCount');
-    const likes = readNumField('diggCount');
-    const comments = readNumField('commentCount');
-    const shares = readNumField('shareCount');
-    const rawDuration = readNumField('duration');
-    const rawCreateTime = readNumField('createTime');
+    const views = readStatsNum('playCount');
+    const likes = readStatsNum('diggCount');
+    const comments = readStatsNum('commentCount');
+    const shares = readStatsNum('shareCount');
+    const hasStatsObject = /"stats":\{[^}]*"playCount":\d+/.test(itemBlock);
 
-    if (!username && views === 0 && likes === 0 && rawCreateTime === 0) {
+    const durMatch = itemBlock.match(/"video":\{[^}]{0,600}"duration":(\d+)/) || itemBlock.match(/"duration":(\d+)/);
+    const rawDuration = durMatch?.[1] ? Number(durMatch[1]) : 0;
+    const ctMatch = itemBlock.match(/"createTime":"?(\d+)"?/);
+    const rawCreateTime = ctMatch?.[1] ? Number(ctMatch[1]) : 0;
+
+    if (!hasStatsObject && views === 0 && likes === 0 && rawCreateTime === 0) {
+      const scMatch = html.match(/"statusCode":(10\d+)/);
+      const statusCode = scMatch?.[1];
+      if (statusCode === '10204') {
+        return {
+          metrics: null,
+          error: 'Video tidak tersedia / sudah dihapus di TikTok (kode 10204)',
+          permanentUnavailable: true,
+        };
+      }
+      if (statusCode === '10222' || statusCode === '10216' || statusCode === '10217') {
+        return {
+          metrics: null,
+          error: `Video private / dibatasi kreator di TikTok (kode ${statusCode})`,
+          permanentUnavailable: true,
+        };
+      }
+      if (statusCode === '10202') {
+        return {
+          metrics: null,
+          error: 'Video / akun tidak ditemukan di TikTok (kode 10202)',
+          permanentUnavailable: true,
+        };
+      }
+
       const lower = html.toLowerCase();
       if (lower.includes('captcha') || lower.includes('verify-center')) {
-        return { metrics: null, error: 'HTML TikTok: terblokir CAPTCHA TikTok' };
+        return { metrics: null, error: 'TikTok HTML: terblokir CAPTCHA' };
       }
-      return { metrics: null, error: 'HTML TikTok: metadata tidak tersedia (video private/dihapus/JS-only)' };
+      if (html.length < 10_000) {
+        return { metrics: null, error: `TikTok HTML: halaman JS-shell (${html.length} byte)` };
+      }
+      return { metrics: null, error: 'TikTok HTML: metadata tidak ditemukan (video private/dihapus)' };
     }
 
     const { durationSec, durationStr } = formatDurationSeconds(rawDuration);
@@ -350,7 +387,7 @@ async function fetchTikTokHtmlMetadata(
     const isTimeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
     return {
       metrics: null,
-      error: isTimeout ? 'HTML TikTok timeout (>8 dtk)' : `HTML TikTok error: ${err?.message || 'gagal koneksi'}`,
+      error: isTimeout ? 'TikTok HTML timeout (>8 dtk)' : `TikTok HTML error: ${err?.message || 'gagal koneksi'}`,
     };
   }
 }
@@ -475,7 +512,7 @@ export async function POST(request: Request) {
     }
 
     let scrapedMetrics: TikTokPublicMetrics | null = null;
-    let metricsSource: 'tikwm' | 'html' | null = null;
+    let metricsSource: 'tiktok-ssr' | 'tikwm' | null = null;
     let metricsError: string | null = null;
     let metricsRateLimited = false;
     const needAuthorFallback = !hasUsername(finalUrl);
@@ -485,27 +522,32 @@ export async function POST(request: Request) {
       const contentType = contentMatch?.[1] || 'video';
       const contentId = contentMatch?.[2];
 
-      // Jangan scrape metrik kalau link ternyata Photo Mode / bukan video
       const lookupTarget = inputIsShort && needAuthorFallback ? rawInputUrl : finalUrl;
-      const tikwmRes = await fetchVideoMetadataFromTikwm(lookupTarget);
 
-      if (tikwmRes.metrics) {
-        scrapedMetrics = tikwmRes.metrics;
-        metricsSource = 'tikwm';
-        if (needAuthorFallback && tikwmRes.metrics.username && contentId) {
-          finalUrl = `https://www.tiktok.com/@${tikwmRes.metrics.username}/${contentType}/${contentId}`;
+      // 1. Primary cepat & langsung: TikTok Mobile SSR (tanpa limit 1 req/sec TikWM)
+      const htmlRes = await fetchTikTokHtmlMetadata(lookupTarget, contentId);
+
+      if (htmlRes.metrics) {
+        scrapedMetrics = htmlRes.metrics;
+        metricsSource = 'tiktok-ssr';
+        if (needAuthorFallback && htmlRes.metrics.username && contentId) {
+          finalUrl = `https://www.tiktok.com/@${htmlRes.metrics.username}/${contentType}/${contentId}`;
         }
+      } else if (htmlRes.permanentUnavailable) {
+        // TikTok mengonfirmasi video dihapus / private (10204/10222/10216/10217): tidak perlu tunggu TikWM 10 detik
+        metricsError = htmlRes.error || 'Video tidak tersedia / sudah dihapus di TikTok';
       } else {
-        metricsRateLimited = Boolean(tikwmRes.rateLimited);
-        const htmlRes = await fetchTikTokHtmlMetadata(lookupTarget);
-        if (htmlRes.metrics) {
-          scrapedMetrics = htmlRes.metrics;
-          metricsSource = 'html';
-          if (needAuthorFallback && htmlRes.metrics.username && contentId) {
-            finalUrl = `https://www.tiktok.com/@${htmlRes.metrics.username}/${contentType}/${contentId}`;
+        // 2. Fallback opsional ke TikWM hanya jika TikTok SSR terkena challenge/block sementara
+        const tikwmRes = await fetchVideoMetadataFromTikwm(lookupTarget);
+        if (tikwmRes.metrics) {
+          scrapedMetrics = tikwmRes.metrics;
+          metricsSource = 'tikwm';
+          if (needAuthorFallback && tikwmRes.metrics.username && contentId) {
+            finalUrl = `https://www.tiktok.com/@${tikwmRes.metrics.username}/${contentType}/${contentId}`;
           }
         } else {
-          metricsError = [tikwmRes.error, htmlRes.error].filter(Boolean).join(' | ') || 'Gagal mengambil metrik publik';
+          metricsRateLimited = Boolean(tikwmRes.rateLimited);
+          metricsError = [htmlRes.error, tikwmRes.error].filter(Boolean).join(' | ') || 'Gagal mengambil metrik publik';
           if (needAuthorFallback && contentId && contentType === 'video') {
             // Fallback oEmbed (hanya username author, tanpa views/likes)
             try {

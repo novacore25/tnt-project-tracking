@@ -2165,8 +2165,8 @@ export default function CampaignVideoPage({
       currentLabel: 'Memulai sinkronisasi metrik publik...'
     });
 
-    const BATCH_SIZE = 1;
-    const BASE_DELAY_MS = 1250;
+    const BATCH_SIZE = 3;
+    const BASE_DELAY_MS = 450;
     const MAX_DELAY_MS = 10000;
     let currentDelay = BASE_DELAY_MS;
     let cleanChunks = 0;
@@ -2382,7 +2382,8 @@ export default function CampaignVideoPage({
         }
 
         const processedSoFar = Math.min(i + BATCH_SIZE, targets.length);
-        if (pendingUpdates.length >= 10 || processedSoFar >= targets.length || syncStopRef.current) {
+        // Langsung commit tiap chunk yang berhasil supaya status log langsung berubah menjadi BERHASIL (Tersimpan ke DB)
+        if (pendingUpdates.length > 0) {
           await flushPendingUpdates();
         }
 

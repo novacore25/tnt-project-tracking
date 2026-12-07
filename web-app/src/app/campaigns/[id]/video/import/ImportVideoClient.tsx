@@ -351,8 +351,8 @@ export default function ImportVideoClient({
       );
 
       if (scrapeTargets.length > 0) {
-        const SCRAPE_BATCH = 1;
-        const SCRAPE_BASE_DELAY = 1250;
+        const SCRAPE_BATCH = 3;
+        const SCRAPE_BASE_DELAY = 450;
         const MAX_DELAY_MS = 10000;
         let scrapeDelay = SCRAPE_BASE_DELAY;
         let cleanScrapeChunks = 0;
