@@ -7,7 +7,7 @@ import { getCreatorType } from "@/utils/computed";
 import { formatDateTime, formatDateTimeShort, formatDate } from "@/utils/formatters";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { AlertCircle, Link as LinkIcon, Save, Edit2, Loader2, ChevronDown, ChevronRight, Plus, PlayCircle, X, Download, ExternalLink, CheckCircle2, Clock, Film, FileVideo, RotateCw, Calendar, Info, History, Lock, Trash2, Check, Copy, Search, AlertTriangle, ShieldCheck } from "lucide-react";
+import { AlertCircle, Link as LinkIcon, Save, Edit2, Loader2, ChevronDown, ChevronRight, Plus, PlayCircle, X, Download, ExternalLink, CheckCircle2, Clock, Film, FileVideo, RotateCw, Calendar, Info, History, Lock, Trash2, Check, Copy, Search, AlertTriangle, ShieldCheck, Sparkles } from "lucide-react";
 import { Dialog, DialogContent } from "@/components/ui/Dialog";
 import { useAuth } from "@/providers/AuthProvider";
 import { useCampaignFilter } from "@/providers/CampaignFilterProvider";
@@ -20,7 +20,8 @@ import {
   deleteVideosAction,
   fetchVideosByCcIdsAction,
   insertCreatorsAndCcAction,
-  bulkInsertVideosAction
+  bulkInsertVideosAction,
+  updateExistingVideosScrapedMetricsAction
 } from "@/app/actions/campaignPageActions";
 import * as XLSX from "xlsx";
 
@@ -190,6 +191,23 @@ export default function CampaignVideoPage({
   const [bulkTotal, setBulkTotal] = useState(0);
   const [bulkResults, setBulkResults] = useState<any[]>([]);
   const [bulkMinimized, setBulkMinimized] = useState(false);
+
+  const [isSyncingPublic, setIsSyncingPublic] = useState(false);
+  const [syncPublicProgress, setSyncPublicProgress] = useState({
+    current: 0,
+    total: 0,
+    updated: 0,
+    skipped: 0,
+    failed: 0,
+    currentLabel: ''
+  });
+  const [syncPublicSummary, setSyncPublicSummary] = useState<{
+    stoppedEarly: boolean;
+    updated: number;
+    skipped: number;
+    failed: number;
+  } | null>(null);
+  const syncStopRef = React.useRef(false);
 
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewUrl, setPreviewUrl] = useState('');
@@ -1990,6 +2008,225 @@ export default function CampaignVideoPage({
     return { total, connected, unconnected, pending, anomali };
   }, [historyVideos]);
 
+  // Target sinkronisasi metrik publik untuk video yang BELUM terkoneksi data resmi TikTok (`organic_videos`)
+  const syncPublicTargets = React.useMemo(() => {
+    const sourceVids = localVideos.length > 0
+      ? localVideos
+      : (initialVideos && initialVideos.length > 0 ? initialVideos : listingData.flatMap(c => c.videos || []));
+
+    const ccStatsMap = new Map<number, any[]>();
+    const addCcStats = (list: any[]) => {
+      if (!Array.isArray(list)) return;
+      for (const c of list) {
+        if (c?.id && !ccStatsMap.has(c.id)) {
+          ccStatsMap.set(c.id, c._videoStats || []);
+        }
+      }
+    };
+    addCcStats(listingData);
+    addCcStats(initialListingData);
+
+    const seenDbIds = new Set<number>();
+    const unscrapedTargets: Array<{ videoDbId: number; linkUrl: string; contentUid: string | null }> = [];
+    const allUnconnectedTargets: Array<{ videoDbId: number; linkUrl: string; contentUid: string | null }> = [];
+
+    for (const v of sourceVids) {
+      if (typeof v?.id !== 'number' || seenDbIds.has(v.id)) continue;
+      const linkUrl = v?.link_video ? String(v.link_video).trim() : '';
+      if (!linkUrl || !linkUrl.includes('tiktok.com') || linkUrl.includes('/photo/')) continue;
+
+      seenDbIds.add(v.id);
+      const cUid = v.content_uid ? String(v.content_uid).replace(/^video_/, '').trim() : '';
+      const linkMatch = linkUrl.match(/video\/(\d+)/);
+      const parsedUid = linkMatch ? linkMatch[1] : '';
+      const resolvedUid = cUid || parsedUid;
+
+      const vStats = ccStatsMap.get(v.campaign_creator_id) || [];
+      const resolved = resolveVideoDisplayMetrics(v, vStats, resolvedUid);
+      if (resolved.isOfficialOrganic) continue;
+
+      const item = {
+        videoDbId: v.id,
+        linkUrl,
+        contentUid: resolvedUid || null
+      };
+      allUnconnectedTargets.push(item);
+      if (!v.scraped_at || !v.scraped_post_time) {
+        unscrapedTargets.push(item);
+      }
+    }
+
+    return { unscrapedTargets, allUnconnectedTargets };
+  }, [localVideos, initialVideos, listingData, initialListingData]);
+
+  const handleSyncPublicMetrics = async (mode: 'missing' | 'all') => {
+    if (isSyncingPublic || !hasAccess) return;
+    const targets = mode === 'missing'
+      ? syncPublicTargets.unscrapedTargets
+      : syncPublicTargets.allUnconnectedTargets;
+
+    if (targets.length === 0) return;
+
+    const confirmMsg = mode === 'missing'
+      ? `Tarik views, likes, komen, share, durasi & tanggal post publik untuk ${targets.length} video yang belum punya metrik publik?\n\nVideo yang sudah terkoneksi TikTok resmi tidak akan diubah.`
+      : `Perbarui metrik publik (views, likes, komen, share, durasi & tanggal post) untuk semua ${targets.length} video yang belum terkoneksi TikTok resmi?`;
+
+    if (!confirm(confirmMsg)) return;
+
+    syncStopRef.current = false;
+    setIsSyncingPublic(true);
+    setSyncPublicSummary(null);
+    setSyncPublicProgress({
+      current: 0,
+      total: targets.length,
+      updated: 0,
+      skipped: 0,
+      failed: 0,
+      currentLabel: 'Memulai sinkronisasi metrik publik...'
+    });
+
+    const BATCH_SIZE = 2;
+    const BASE_DELAY_MS = 1800;
+    const MAX_DELAY_MS = 10000;
+    let currentDelay = BASE_DELAY_MS;
+    let cleanChunks = 0;
+
+    let totalUpdated = 0;
+    let totalSkipped = 0;
+    let totalFailed = 0;
+
+    type PendingMetricUpdate = {
+      videoDbId: number;
+      contentUid?: string | null;
+      scrapedViews: number;
+      scrapedLikes: number;
+      scrapedComments: number;
+      scrapedShares: number;
+      scrapedDuration?: string | null;
+      scrapedPostTime?: string | null;
+    };
+    let pendingUpdates: PendingMetricUpdate[] = [];
+
+    const flushPendingUpdates = async () => {
+      if (pendingUpdates.length === 0) return;
+      const batchToSave = [...pendingUpdates];
+      pendingUpdates = [];
+
+      const res = await updateExistingVideosScrapedMetricsAction(campaignId, batchToSave);
+      if (res.success) {
+        totalUpdated += res.updatedCount;
+        totalSkipped += Number(res.skippedConnectedCount || 0);
+
+        // Optimistic patch ke state localVideos supaya angka langsung terlihat bertambah di tabel
+        const patchMap = new Map(batchToSave.map(u => [u.videoDbId, u]));
+        const nowIso = new Date().toISOString();
+        setLocalVideos((prev: any[]) => prev.map((v: any) => {
+          const patch = patchMap.get(v.id);
+          if (!patch) return v;
+          return {
+            ...v,
+            content_uid: v.content_uid || patch.contentUid || v.content_uid,
+            scraped_views: patch.scrapedViews,
+            scraped_likes: patch.scrapedLikes,
+            scraped_comments: patch.scrapedComments,
+            scraped_shares: patch.scrapedShares,
+            scraped_duration: patch.scrapedDuration ?? v.scraped_duration,
+            scraped_post_time: patch.scrapedPostTime ?? v.scraped_post_time,
+            scraped_at: nowIso
+          };
+        }));
+      } else {
+        totalFailed += batchToSave.length;
+      }
+    };
+
+    try {
+      for (let i = 0; i < targets.length; i += BATCH_SIZE) {
+        if (syncStopRef.current) break;
+
+        const chunk = targets.slice(i, i + BATCH_SIZE);
+        let chunkHadRateLimit = false;
+
+        await Promise.all(
+          chunk.map(async (target) => {
+            if (syncStopRef.current) return;
+            try {
+              const res = await fetch('/api/expand-tiktok', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ url: target.linkUrl, fetchMetrics: true })
+              });
+              if (res.status === 429 || res.status === 504) {
+                chunkHadRateLimit = true;
+              }
+              const data = await res.json().catch(() => null);
+              if (!res.ok || !data?.metrics) {
+                totalFailed += 1;
+                return;
+              }
+              const expandedUidMatch = data.expandedUrl ? String(data.expandedUrl).match(/video\/(\d+)/) : null;
+              pendingUpdates.push({
+                videoDbId: target.videoDbId,
+                contentUid: target.contentUid || expandedUidMatch?.[1] || null,
+                scrapedViews: Number(data.metrics.views || 0),
+                scrapedLikes: Number(data.metrics.likes || 0),
+                scrapedComments: Number(data.metrics.comments || 0),
+                scrapedShares: Number(data.metrics.shares || 0),
+                scrapedDuration: data.metrics.durationStr || null,
+                scrapedPostTime: data.metrics.postTime || null
+              });
+            } catch {
+              totalFailed += 1;
+            }
+          })
+        );
+
+        if (chunkHadRateLimit) {
+          cleanChunks = 0;
+          currentDelay = Math.min(currentDelay * 2, MAX_DELAY_MS);
+        } else {
+          cleanChunks++;
+          if (cleanChunks >= 3 && currentDelay > BASE_DELAY_MS) {
+            currentDelay = BASE_DELAY_MS;
+            cleanChunks = 0;
+          }
+        }
+
+        const processedSoFar = Math.min(i + BATCH_SIZE, targets.length);
+        if (pendingUpdates.length >= 10 || processedSoFar >= targets.length || syncStopRef.current) {
+          await flushPendingUpdates();
+        }
+
+        setSyncPublicProgress({
+          current: processedSoFar,
+          total: targets.length,
+          updated: totalUpdated,
+          skipped: totalSkipped,
+          failed: totalFailed,
+          currentLabel: chunkHadRateLimit
+            ? `TikTok membatasi request, jeda dinaikkan ke ${Math.round(currentDelay / 1000)} dtk...`
+            : `Mengambil metrik publik (${processedSoFar}/${targets.length})...`
+        });
+
+        if (i + BATCH_SIZE < targets.length && !syncStopRef.current) {
+          await new Promise(resolve => setTimeout(resolve, currentDelay));
+        }
+      }
+
+      await flushPendingUpdates();
+    } finally {
+      const stoppedEarly = syncStopRef.current;
+      setIsSyncingPublic(false);
+      setSyncPublicSummary({
+        stoppedEarly,
+        updated: totalUpdated,
+        skipped: totalSkipped,
+        failed: totalFailed
+      });
+      await fetchApprovedCreators(0, true);
+    }
+  };
+
   const AUDIT_PAGE_SIZE = 20;
   const paginatedAuditVideos = filteredAuditVideos.slice(auditPage * AUDIT_PAGE_SIZE, (auditPage + 1) * AUDIT_PAGE_SIZE);
   const totalAuditPages = Math.max(1, Math.ceil(filteredAuditVideos.length / AUDIT_PAGE_SIZE));
@@ -2079,10 +2316,10 @@ export default function CampaignVideoPage({
                       ) : null}
                     </button>
                  </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap justify-end">
                   <button 
                     onClick={handleManualRefresh} 
-                    disabled={isLoading} 
+                    disabled={isLoading || isSyncingPublic} 
                     className="btn bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-2 whitespace-nowrap h-fit"
                     title="Muat ulang data terbaru"
                   >
@@ -2092,6 +2329,30 @@ export default function CampaignVideoPage({
                   <button onClick={handleExport} disabled={isExporting} className="btn bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-2 whitespace-nowrap h-fit">
                      {isExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Export
                   </button>
+                  {hasAccess && syncPublicTargets.allUnconnectedTargets.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleSyncPublicMetrics(
+                          syncPublicTargets.unscrapedTargets.length > 0 ? 'missing' : 'all'
+                        )
+                      }
+                      disabled={isSyncingPublic || isLoading}
+                      className="btn bg-cyan-50 border border-cyan-200 text-cyan-800 hover:bg-cyan-100 disabled:opacity-50 flex items-center gap-2 whitespace-nowrap h-fit font-semibold"
+                      title="Ambil views, likes, komen, share & tanggal post dari TikTok publik untuk video yang belum terkoneksi laporan TikTok resmi"
+                    >
+                      {isSyncingPublic ? (
+                        <Loader2 className="w-4 h-4 animate-spin text-cyan-700" />
+                      ) : (
+                        <Sparkles className="w-4 h-4 text-cyan-600" />
+                      )}
+                      <span>
+                        {syncPublicTargets.unscrapedTargets.length > 0
+                          ? `Sync Metrik Publik (${syncPublicTargets.unscrapedTargets.length})`
+                          : `Refresh Metrik Publik (${syncPublicTargets.allUnconnectedTargets.length})`}
+                      </span>
+                    </button>
+                  )}
                   {hasAccess && (
                     <Link href={`/campaigns/${campaignId}/video/import`} className="btn btn-primary flex items-center gap-2 whitespace-nowrap h-fit">
                        <Plus className="w-4 h-4" /> Bulk Import Link
@@ -2099,6 +2360,64 @@ export default function CampaignVideoPage({
                   )}
                 </div>
               </div>
+
+              {isSyncingPublic && (
+                <div className="bg-cyan-50/90 border border-cyan-200 rounded-lg p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 font-semibold text-cyan-900">
+                      <Loader2 className="w-4 h-4 animate-spin text-cyan-600" />
+                      <span>{syncPublicProgress.currentLabel}</span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="font-mono text-cyan-800 font-semibold">
+                        {syncPublicProgress.current}/{syncPublicProgress.total}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => { syncStopRef.current = true; }}
+                        className="px-2.5 py-1 text-[11px] font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-md transition-colors"
+                      >
+                        Hentikan
+                      </button>
+                    </div>
+                  </div>
+                  <div className="w-full h-2 bg-cyan-100 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-cyan-600 transition-all duration-300"
+                      style={{
+                        width: `${syncPublicProgress.total > 0 ? Math.round((syncPublicProgress.current / syncPublicProgress.total) * 100) : 0}%`
+                      }}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-cyan-800">
+                    <span>Tersimpan: <strong>{syncPublicProgress.updated}</strong></span>
+                    {syncPublicProgress.skipped > 0 && <span>Dilewati (sudah TikTok resmi): <strong>{syncPublicProgress.skipped}</strong></span>}
+                    {syncPublicProgress.failed > 0 && <span className="text-rose-700">Gagal/Private/ID invalid: <strong>{syncPublicProgress.failed}</strong></span>}
+                  </div>
+                </div>
+              )}
+
+              {!isSyncingPublic && syncPublicSummary && (
+                <div className="bg-emerald-50/90 border border-emerald-200 rounded-lg p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>
+                      {syncPublicSummary.stoppedEarly ? 'Sync metrik publik dihentikan: ' : 'Sync metrik publik selesai: '}
+                      <strong>{syncPublicSummary.updated} video diperbarui</strong>
+                      {syncPublicSummary.skipped > 0 ? `, ${syncPublicSummary.skipped} dilewati (sudah data TikTok resmi)` : ''}
+                      {syncPublicSummary.failed > 0 ? `, ${syncPublicSummary.failed} gagal/ID tidak valid` : ''}.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSyncPublicSummary(null)}
+                    className="p-1 text-emerald-700 hover:bg-emerald-100 rounded"
+                    title="Tutup notifikasi"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
 
               {/* Filter Rentang Tanggal Posting (Paling Atas, Khusus Tampilan: Semua Video) */}
               {(viewMode === 'video' || viewMode === 'date') && (

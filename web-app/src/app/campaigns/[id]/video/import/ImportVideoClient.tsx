@@ -38,7 +38,7 @@ export interface StagingVideoItem {
   /** Alasan konversi link pendek gagal. Kalau ada, item pasti ditolak. */
   expandError?: string;
   skuId: number | null;
-  status: 'ready_existing' | 'ready_global' | 'ready_new' | 'duplicate_db' | 'duplicate_batch' | 'error';
+  status: 'ready_existing' | 'ready_global' | 'ready_new' | 'ready_update' | 'duplicate_db' | 'duplicate_batch' | 'error';
   statusText: string;
   creatorName?: string;
   ccId?: number;
@@ -113,6 +113,7 @@ export default function ImportVideoClient({
     success: boolean;
     message: string;
     insertedCount?: number;
+    updatedCount?: number;
     skippedCount?: number;
   } | null>(null);
 
@@ -153,11 +154,12 @@ export default function ImportVideoClient({
     const readyExisting = stagedItems.filter(i => i.status === 'ready_existing').length;
     const readyGlobal = stagedItems.filter(i => i.status === 'ready_global').length;
     const readyNew = stagedItems.filter(i => i.status === 'ready_new').length;
+    const readyUpdate = stagedItems.filter(i => i.status === 'ready_update').length;
     const duplicate = stagedItems.filter(i => i.status === 'duplicate_db' || i.status === 'duplicate_batch').length;
     const error = stagedItems.filter(i => i.status === 'error').length;
-    const readyToImport = readyExisting + readyGlobal + readyNew;
+    const readyToImport = readyExisting + readyGlobal + readyNew + readyUpdate;
 
-    return { total, readyExisting, readyGlobal, readyNew, duplicate, error, readyToImport };
+    return { total, readyExisting, readyGlobal, readyNew, readyUpdate, duplicate, error, readyToImport };
   }, [stagedItems]);
 
   // Salin link yang gagal ke clipboard, supaya PIC bisa paste ulang nanti.
@@ -221,6 +223,13 @@ export default function ImportVideoClient({
       next.scrapedShares = Number(preMetric.shares || 0);
       next.scrapedDuration = preMetric.durationStr || null;
       next.scrapedPostTime = preMetric.postTime || null;
+    } else if (!isConnectedOrganic && (res.scrapedViews !== undefined || res.scrapedPostTime || res.scrapedDuration)) {
+      if (next.scrapedViews === undefined && res.scrapedViews !== undefined) next.scrapedViews = Number(res.scrapedViews || 0);
+      if (next.scrapedLikes === undefined && res.scrapedLikes !== undefined) next.scrapedLikes = Number(res.scrapedLikes || 0);
+      if (next.scrapedComments === undefined && res.scrapedComments !== undefined) next.scrapedComments = Number(res.scrapedComments || 0);
+      if (next.scrapedShares === undefined && res.scrapedShares !== undefined) next.scrapedShares = Number(res.scrapedShares || 0);
+      if (next.scrapedDuration === undefined && res.scrapedDuration !== undefined) next.scrapedDuration = res.scrapedDuration || null;
+      if (next.scrapedPostTime === undefined && res.scrapedPostTime !== undefined) next.scrapedPostTime = res.scrapedPostTime || null;
     }
     if (isConnectedOrganic) {
       next.scrapedViews = undefined;
@@ -463,6 +472,7 @@ export default function ImportVideoClient({
       if (statusFilter === "ready_existing" && item.status !== 'ready_existing') return false;
       if (statusFilter === "ready_global" && item.status !== 'ready_global') return false;
       if (statusFilter === "ready_new" && item.status !== 'ready_new') return false;
+      if (statusFilter === "ready_update" && item.status !== 'ready_update') return false;
       if (statusFilter === "duplicate" && item.status !== 'duplicate_db' && item.status !== 'duplicate_batch') return false;
       if (statusFilter === "error" && item.status !== 'error') return false;
 
@@ -694,8 +704,9 @@ export default function ImportVideoClient({
         setImportResult({
           open: true,
           success: true,
-          message: res.message || `Berhasil mengimport ${res.insertedCount} video!`,
+          message: res.message || `Berhasil memproses ${res.insertedCount} video baru!`,
           insertedCount: res.insertedCount,
+          updatedCount: res.updatedCount,
           skippedCount: res.skippedCount
         });
       } else {
@@ -894,7 +905,7 @@ export default function ImportVideoClient({
         {/* Staging Summary & Filters */}
         <div className="space-y-4">
           {/* Status Metrics Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
             <button
               onClick={() => setStatusFilter("all")}
               className={`p-3 rounded-xl border text-left transition-all ${
@@ -950,6 +961,21 @@ export default function ImportVideoClient({
                 Kreator Baru
               </div>
               <div className="text-xl font-bold text-purple-700 mt-0.5">{metrics.readyNew}</div>
+            </button>
+
+            <button
+              onClick={() => setStatusFilter("ready_update")}
+              className={`p-3 rounded-xl border text-left transition-all ${
+                statusFilter === "ready_update"
+                  ? "bg-cyan-50/60 border-cyan-500 ring-2 ring-cyan-500/20 shadow-xs"
+                  : "bg-white border-slate-200 hover:border-slate-300"
+              }`}
+            >
+              <div className="text-xs text-cyan-700 font-medium flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-cyan-500"></span>
+                Lengkapi Metrik
+              </div>
+              <div className="text-xl font-bold text-cyan-700 mt-0.5">{metrics.readyUpdate}</div>
             </button>
 
             <button
@@ -1265,6 +1291,12 @@ export default function ImportVideoClient({
                                 {item.statusText}
                               </span>
                             )}
+                            {item.status === 'ready_update' && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-cyan-100 text-cyan-800 border border-cyan-200" title={item.statusText}>
+                                <RefreshCw className="w-3 h-3 text-cyan-600 shrink-0" />
+                                <span className="max-w-[320px] truncate">{item.statusText}</span>
+                              </span>
+                            )}
                             {isDup && (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-100 text-amber-800 border border-amber-200" title={item.statusText}>
                                 <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
@@ -1320,7 +1352,12 @@ export default function ImportVideoClient({
               </div>
               <div>
                 <div className="text-xs font-semibold text-slate-800">
-                  {metrics.readyToImport} Video Siap Diimport ke Campaign
+                  {metrics.readyToImport} Video Siap Diproses ke Campaign
+                  {metrics.readyUpdate > 0 && (
+                    <span className="ml-1.5 text-cyan-700 font-medium">
+                      ({metrics.readyExisting + metrics.readyGlobal + metrics.readyNew} baru, {metrics.readyUpdate} lengkapi metrik)
+                    </span>
+                  )}
                 </div>
                 <div className="text-[11px] text-slate-500">
                   {metrics.duplicate > 0 && `${metrics.duplicate} duplikat akan dilewati otomatis. `}
@@ -1384,7 +1421,7 @@ export default function ImportVideoClient({
                 ) : (
                   <>
                     <Database className="w-4 h-4" />
-                    <span>Simpan & Import {metrics.readyToImport} Video</span>
+                    <span>Simpan & Proses {metrics.readyToImport} Video</span>
                   </>
                 )}
               </button>
@@ -1412,9 +1449,15 @@ export default function ImportVideoClient({
 
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs space-y-1.5">
               <div className="flex justify-between text-slate-700">
-                <span>Video berhasil masuk:</span>
+                <span>Video baru berhasil masuk:</span>
                 <span className="font-bold text-emerald-600">{importResult.insertedCount || 0}</span>
               </div>
+              {Number(importResult.updatedCount) > 0 && (
+                <div className="flex justify-between text-slate-700">
+                  <span>Video dilengkapi metrik & tgl post:</span>
+                  <span className="font-bold text-cyan-600">{importResult.updatedCount}</span>
+                </div>
+              )}
               {Number(importResult.skippedCount) > 0 && (
                 <div className="flex justify-between text-slate-700">
                   <span>Duplikat dilewati:</span>
