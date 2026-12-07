@@ -318,7 +318,8 @@ async function fetchTikTokHtmlMetadata(
       itemBlock.match(/"uniqueId":"([^"]+)"/);
     const username = uMatch?.[1] ? uMatch[1].toLowerCase().trim() : null;
 
-    const statsBlock = itemBlock.match(/"stats":(\{[^}]+\})/)?.[1] || itemBlock;
+    const statsBlock =
+      itemBlock.match(/"stats":(\{[^}]*"playCount":\d+[^}]*\})/)?.[1] || itemBlock;
     const readStatsNum = (key: string) => {
       const m = statsBlock.match(new RegExp(`"${key}"\\s*:\\s*"?(\\d+)"?`));
       return m?.[1] ? Number(m[1]) : 0;

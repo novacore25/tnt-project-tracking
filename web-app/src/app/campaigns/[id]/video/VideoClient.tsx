@@ -2207,66 +2207,81 @@ export default function CampaignVideoPage({
       if (pendingUpdates.length === 0) return;
       const batchToSave = [...pendingUpdates];
       pendingUpdates = [];
+      const batchLogIds = new Set(batchToSave.map(b => b.logId));
 
-      const res = await updateExistingVideosScrapedMetricsAction(
-        campaignId,
-        batchToSave.map(({ logId: _logId, ...payload }) => payload)
-      );
-      if (res.success) {
-        totalUpdated += res.updatedCount;
-        totalSkipped += Number(res.skippedConnectedCount || 0);
+      try {
+        const res = await updateExistingVideosScrapedMetricsAction(
+          campaignId,
+          batchToSave.map(({ logId: _logId, ...payload }) => payload)
+        );
+        if (res.success) {
+          totalUpdated += res.updatedCount;
+          totalSkipped += Number(res.skippedConnectedCount || 0);
 
-        const skippedIdSet = new Set<number>(Array.isArray((res as any).skippedVideoIds) ? (res as any).skippedVideoIds : []);
-        const batchLogIds = new Set(batchToSave.map(b => b.logId));
+          const skippedIdSet = new Set<number>(Array.isArray((res as any).skippedVideoIds) ? (res as any).skippedVideoIds : []);
 
-        setSyncLogs(prev => prev.map(entry => {
-          if (!batchLogIds.has(entry.id)) return entry;
-          if (skippedIdSet.has(entry.videoDbId)) {
+          setSyncLogs(prev => prev.map(entry => {
+            if (!batchLogIds.has(entry.id)) return entry;
+            if (skippedIdSet.has(entry.videoDbId)) {
+              return {
+                ...entry,
+                status: 'skipped',
+                reason: 'Dilewati saat simpan DB: video sudah terkoneksi laporan resmi TikTok (organic_videos)'
+              };
+            }
             return {
               ...entry,
-              status: 'skipped',
-              reason: 'Dilewati saat simpan DB: video sudah terkoneksi laporan resmi TikTok (organic_videos)'
+              status: 'success',
+              reason: `${entry.reason.replace(' (menunggu simpan DB)', '')} -> Tersimpan ke DB`
             };
-          }
-          return {
-            ...entry,
-            status: 'success',
-            reason: `${entry.reason.replace(' (menunggu simpan DB)', '')} -> Tersimpan ke DB`
-          };
-        }));
+          }));
 
-        // Optimistic patch ke state localVideos supaya angka langsung terlihat bertambah di tabel
-        const patchMap = new Map(
-          batchToSave
-            .filter(u => !skippedIdSet.has(u.videoDbId))
-            .map(u => [u.videoDbId, u])
-        );
-        const nowIso = new Date().toISOString();
-        setLocalVideos((prev: any[]) => prev.map((v: any) => {
-          const patch = patchMap.get(v.id);
-          if (!patch) return v;
-          return {
-            ...v,
-            content_uid: v.content_uid || patch.contentUid || v.content_uid,
-            scraped_views: patch.scrapedViews,
-            scraped_likes: patch.scrapedLikes,
-            scraped_comments: patch.scrapedComments,
-            scraped_shares: patch.scrapedShares,
-            scraped_duration: patch.scrapedDuration ?? v.scraped_duration,
-            scraped_post_time: patch.scrapedPostTime ?? v.scraped_post_time,
-            scraped_at: nowIso
-          };
-        }));
-      } else {
+          // Optimistic patch ke state localVideos supaya angka langsung terlihat bertambah di tabel
+          const patchMap = new Map(
+            batchToSave
+              .filter(u => !skippedIdSet.has(u.videoDbId))
+              .map(u => [u.videoDbId, u])
+          );
+          const nowIso = new Date().toISOString();
+          setLocalVideos((prev: any[]) => prev.map((v: any) => {
+            const patch = patchMap.get(v.id);
+            if (!patch) return v;
+            return {
+              ...v,
+              content_uid: v.content_uid || patch.contentUid || v.content_uid,
+              scraped_views: patch.scrapedViews,
+              scraped_likes: patch.scrapedLikes,
+              scraped_comments: patch.scrapedComments,
+              scraped_shares: patch.scrapedShares,
+              scraped_duration: patch.scrapedDuration ?? v.scraped_duration,
+              scraped_post_time: patch.scrapedPostTime ?? v.scraped_post_time,
+              scraped_at: nowIso
+            };
+          }));
+        } else {
+          totalFailed += batchToSave.length;
+          const dbErr = res.error || 'Gagal menyimpan batch ke database';
+          setSyncLogs(prev => prev.map(entry => {
+            if (!batchLogIds.has(entry.id)) return entry;
+            return {
+              ...entry,
+              status: 'failed',
+              reason: `${entry.reason.replace(' (menunggu simpan DB)', '')} | Gagal simpan DB: ${dbErr}`
+            };
+          }));
+        }
+      } catch (err: any) {
         totalFailed += batchToSave.length;
-        const batchLogIds = new Set(batchToSave.map(b => b.logId));
-        const dbErr = res.error || 'Gagal menyimpan batch ke database';
+        const rawErr = err?.message || 'Gagal memanggil server action simpan DB';
+        const friendlyErr = /server action/i.test(rawErr)
+          ? 'Versi halaman di browser kedaluwarsa setelah update server. Silakan hard refresh (Ctrl+F5) lalu jalankan ulang Sync.'
+          : rawErr;
         setSyncLogs(prev => prev.map(entry => {
           if (!batchLogIds.has(entry.id)) return entry;
           return {
             ...entry,
             status: 'failed',
-            reason: `${entry.reason.replace(' (menunggu simpan DB)', '')} | Gagal simpan DB: ${dbErr}`
+            reason: `${entry.reason.replace(' (menunggu simpan DB)', '')} | Error simpan DB: ${friendlyErr}`
           };
         }));
       }
