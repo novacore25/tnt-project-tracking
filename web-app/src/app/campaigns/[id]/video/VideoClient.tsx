@@ -203,11 +203,28 @@ export default function CampaignVideoPage({
   });
   const [syncPublicSummary, setSyncPublicSummary] = useState<{
     stoppedEarly: boolean;
+    totalTarget: number;
     updated: number;
     skipped: number;
     failed: number;
+    startedAt: string;
+    finishedAt: string;
   } | null>(null);
   const syncStopRef = React.useRef(false);
+  const [syncLogs, setSyncLogs] = useState<Array<{
+    id: string;
+    timestamp: string;
+    videoDbId: number;
+    username: string;
+    contentUid: string | null;
+    linkUrl: string;
+    status: 'pending_save' | 'success' | 'skipped' | 'failed';
+    source?: string | null;
+    reason: string;
+  }>>([]);
+  const [syncLogOpen, setSyncLogOpen] = useState(false);
+  const [syncLogFilter, setSyncLogFilter] = useState<'all' | 'failed' | 'success' | 'skipped'>('all');
+  const [copiedSyncLog, setCopiedSyncLog] = useState<'all' | 'failed' | null>(null);
 
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewUrl, setPreviewUrl] = useState('');
@@ -2015,20 +2032,24 @@ export default function CampaignVideoPage({
       : (initialVideos && initialVideos.length > 0 ? initialVideos : listingData.flatMap(c => c.videos || []));
 
     const ccStatsMap = new Map<number, any[]>();
-    const addCcStats = (list: any[]) => {
+    const ccUsernameMap = new Map<number, string>();
+    const addCcMeta = (list: any[]) => {
       if (!Array.isArray(list)) return;
       for (const c of list) {
         if (c?.id && !ccStatsMap.has(c.id)) {
           ccStatsMap.set(c.id, c._videoStats || []);
         }
+        if (c?.id && c?.creators?.username && !ccUsernameMap.has(c.id)) {
+          ccUsernameMap.set(c.id, String(c.creators.username).toLowerCase());
+        }
       }
     };
-    addCcStats(listingData);
-    addCcStats(initialListingData);
+    addCcMeta(listingData);
+    addCcMeta(initialListingData);
 
     const seenDbIds = new Set<number>();
-    const unscrapedTargets: Array<{ videoDbId: number; linkUrl: string; contentUid: string | null }> = [];
-    const allUnconnectedTargets: Array<{ videoDbId: number; linkUrl: string; contentUid: string | null }> = [];
+    const unscrapedTargets: Array<{ videoDbId: number; username: string; linkUrl: string; contentUid: string | null }> = [];
+    const allUnconnectedTargets: Array<{ videoDbId: number; username: string; linkUrl: string; contentUid: string | null }> = [];
 
     for (const v of sourceVids) {
       if (typeof v?.id !== 'number' || seenDbIds.has(v.id)) continue;
@@ -2045,8 +2066,12 @@ export default function CampaignVideoPage({
       const resolved = resolveVideoDisplayMetrics(v, vStats, resolvedUid);
       if (resolved.isOfficialOrganic) continue;
 
+      const urlUserMatch = linkUrl.match(/@([a-zA-Z0-9_.-]+)/);
+      const username = ccUsernameMap.get(v.campaign_creator_id) || (urlUserMatch?.[1]?.toLowerCase() ?? '-');
+
       const item = {
         videoDbId: v.id,
+        username,
         linkUrl,
         contentUid: resolvedUid || null
       };
@@ -2058,6 +2083,58 @@ export default function CampaignVideoPage({
 
     return { unscrapedTargets, allUnconnectedTargets };
   }, [localVideos, initialVideos, listingData, initialListingData]);
+
+  const formatWibTimeNow = () =>
+    new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+
+  const formatSyncLogReportText = (mode: 'all' | 'failed') => {
+    const campName = campaign?.nama || `Campaign #${campaignId}`;
+    const filtered = mode === 'failed'
+      ? syncLogs.filter(l => l.status === 'failed')
+      : syncLogs;
+    const header = [
+      `=== LOG SYNC METRIK PUBLIK ===`,
+      `Campaign : ${campName} (ID: ${campaignId})`,
+      `Mode Log : ${mode === 'failed' ? 'HANYA GAGAL' : 'SEMUA'}`,
+      syncPublicSummary
+        ? `Waktu    : ${syncPublicSummary.startedAt} s/d ${syncPublicSummary.finishedAt} WIB`
+        : `Waktu    : ${formatWibTimeNow()} WIB (sedang berjalan)`,
+      syncPublicSummary
+        ? `Ringkasan: Target=${syncPublicSummary.totalTarget} | Berhasil=${syncPublicSummary.updated} | Dilewati=${syncPublicSummary.skipped} | Gagal=${syncPublicSummary.failed}${syncPublicSummary.stoppedEarly ? ' (Dihentikan manual)' : ''}`
+        : `Progress : ${syncPublicProgress.current}/${syncPublicProgress.total} | Berhasil=${syncPublicProgress.updated} | Dilewati=${syncPublicProgress.skipped} | Gagal=${syncPublicProgress.failed}`,
+      `Jumlah Baris Log: ${filtered.length}`,
+      `----------------------------------------`,
+    ];
+
+    const lines = filtered.map((l, idx) => {
+      const tag = l.status === 'success'
+        ? 'BERHASIL'
+        : l.status === 'failed'
+          ? 'GAGAL'
+          : l.status === 'skipped'
+            ? 'DILEWATI'
+            : 'MENYIMPAN';
+      const srcStr = l.source ? ` | via=${l.source}` : '';
+      return [
+        `${idx + 1}. [${tag}] @${l.username} | dbId=${l.videoDbId} | uid=${l.contentUid || '-'}${srcStr} | ${l.timestamp}`,
+        `   Link  : ${l.linkUrl}`,
+        `   Detail: ${l.reason}`
+      ].join('\n');
+    });
+
+    return [...header, ...lines].join('\n');
+  };
+
+  const handleCopySyncLogs = async (mode: 'all' | 'failed') => {
+    const text = formatSyncLogReportText(mode);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedSyncLog(mode);
+      setTimeout(() => setCopiedSyncLog(null), 2500);
+    } catch {
+      prompt('Salin log sync di bawah ini:', text);
+    }
+  };
 
   const handleSyncPublicMetrics = async (mode: 'missing' | 'all') => {
     if (isSyncingPublic || !hasAccess) return;
@@ -2073,9 +2150,12 @@ export default function CampaignVideoPage({
 
     if (!confirm(confirmMsg)) return;
 
+    const startedAt = formatWibTimeNow();
     syncStopRef.current = false;
     setIsSyncingPublic(true);
     setSyncPublicSummary(null);
+    setSyncLogs([]);
+    setSyncLogFilter('all');
     setSyncPublicProgress({
       current: 0,
       total: targets.length,
@@ -2096,6 +2176,7 @@ export default function CampaignVideoPage({
     let totalFailed = 0;
 
     type PendingMetricUpdate = {
+      logId: string;
       videoDbId: number;
       contentUid?: string | null;
       scrapedViews: number;
@@ -2107,18 +2188,59 @@ export default function CampaignVideoPage({
     };
     let pendingUpdates: PendingMetricUpdate[] = [];
 
+    const appendSyncLogs = (entries: Array<{
+      id: string;
+      timestamp: string;
+      videoDbId: number;
+      username: string;
+      contentUid: string | null;
+      linkUrl: string;
+      status: 'pending_save' | 'success' | 'skipped' | 'failed';
+      source?: string | null;
+      reason: string;
+    }>) => {
+      if (entries.length === 0) return;
+      setSyncLogs(prev => [...prev, ...entries]);
+    };
+
     const flushPendingUpdates = async () => {
       if (pendingUpdates.length === 0) return;
       const batchToSave = [...pendingUpdates];
       pendingUpdates = [];
 
-      const res = await updateExistingVideosScrapedMetricsAction(campaignId, batchToSave);
+      const res = await updateExistingVideosScrapedMetricsAction(
+        campaignId,
+        batchToSave.map(({ logId: _logId, ...payload }) => payload)
+      );
       if (res.success) {
         totalUpdated += res.updatedCount;
         totalSkipped += Number(res.skippedConnectedCount || 0);
 
+        const skippedIdSet = new Set<number>(Array.isArray((res as any).skippedVideoIds) ? (res as any).skippedVideoIds : []);
+        const batchLogIds = new Set(batchToSave.map(b => b.logId));
+
+        setSyncLogs(prev => prev.map(entry => {
+          if (!batchLogIds.has(entry.id)) return entry;
+          if (skippedIdSet.has(entry.videoDbId)) {
+            return {
+              ...entry,
+              status: 'skipped',
+              reason: 'Dilewati saat simpan DB: video sudah terkoneksi laporan resmi TikTok (organic_videos)'
+            };
+          }
+          return {
+            ...entry,
+            status: 'success',
+            reason: `${entry.reason.replace(' (menunggu simpan DB)', '')} -> Tersimpan ke DB`
+          };
+        }));
+
         // Optimistic patch ke state localVideos supaya angka langsung terlihat bertambah di tabel
-        const patchMap = new Map(batchToSave.map(u => [u.videoDbId, u]));
+        const patchMap = new Map(
+          batchToSave
+            .filter(u => !skippedIdSet.has(u.videoDbId))
+            .map(u => [u.videoDbId, u])
+        );
         const nowIso = new Date().toISOString();
         setLocalVideos((prev: any[]) => prev.map((v: any) => {
           const patch = patchMap.get(v.id);
@@ -2137,6 +2259,16 @@ export default function CampaignVideoPage({
         }));
       } else {
         totalFailed += batchToSave.length;
+        const batchLogIds = new Set(batchToSave.map(b => b.logId));
+        const dbErr = res.error || 'Gagal menyimpan batch ke database';
+        setSyncLogs(prev => prev.map(entry => {
+          if (!batchLogIds.has(entry.id)) return entry;
+          return {
+            ...entry,
+            status: 'failed',
+            reason: `${entry.reason.replace(' (menunggu simpan DB)', '')} | Gagal simpan DB: ${dbErr}`
+          };
+        }));
       }
     };
 
@@ -2146,10 +2278,23 @@ export default function CampaignVideoPage({
 
         const chunk = targets.slice(i, i + BATCH_SIZE);
         let chunkHadRateLimit = false;
+        const chunkLogs: Array<{
+          id: string;
+          timestamp: string;
+          videoDbId: number;
+          username: string;
+          contentUid: string | null;
+          linkUrl: string;
+          status: 'pending_save' | 'success' | 'skipped' | 'failed';
+          source?: string | null;
+          reason: string;
+        }> = [];
 
         await Promise.all(
           chunk.map(async (target) => {
             if (syncStopRef.current) return;
+            const logId = `${target.videoDbId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+            const ts = formatWibTimeNow();
             try {
               const res = await fetch('/api/expand-tiktok', {
                 method: 'POST',
@@ -2162,24 +2307,68 @@ export default function CampaignVideoPage({
               const data = await res.json().catch(() => null);
               if (!res.ok || !data?.metrics) {
                 totalFailed += 1;
+                const reasonText = !res.ok
+                  ? `HTTP ${res.status}: ${data?.error || 'Respons server gagal'}`
+                  : (data?.metricsError || data?.error || 'Metrik publik tidak ditemukan (kemungkinan video private/dihapus/ID tidak valid)');
+                chunkLogs.push({
+                  id: logId,
+                  timestamp: ts,
+                  videoDbId: target.videoDbId,
+                  username: target.username,
+                  contentUid: target.contentUid,
+                  linkUrl: target.linkUrl,
+                  status: 'failed',
+                  source: data?.metricsSource || null,
+                  reason: reasonText
+                });
                 return;
               }
+              const m = data.metrics;
               const expandedUidMatch = data.expandedUrl ? String(data.expandedUrl).match(/video\/(\d+)/) : null;
+              const finalUid = target.contentUid || expandedUidMatch?.[1] || null;
+              const postStr = m.postTime
+                ? new Date(m.postTime).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })
+                : 'Tgl kosong';
+
               pendingUpdates.push({
+                logId,
                 videoDbId: target.videoDbId,
-                contentUid: target.contentUid || expandedUidMatch?.[1] || null,
-                scrapedViews: Number(data.metrics.views || 0),
-                scrapedLikes: Number(data.metrics.likes || 0),
-                scrapedComments: Number(data.metrics.comments || 0),
-                scrapedShares: Number(data.metrics.shares || 0),
-                scrapedDuration: data.metrics.durationStr || null,
-                scrapedPostTime: data.metrics.postTime || null
+                contentUid: finalUid,
+                scrapedViews: Number(m.views || 0),
+                scrapedLikes: Number(m.likes || 0),
+                scrapedComments: Number(m.comments || 0),
+                scrapedShares: Number(m.shares || 0),
+                scrapedDuration: m.durationStr || null,
+                scrapedPostTime: m.postTime || null
               });
-            } catch {
+              chunkLogs.push({
+                id: logId,
+                timestamp: ts,
+                videoDbId: target.videoDbId,
+                username: target.username,
+                contentUid: finalUid,
+                linkUrl: target.linkUrl,
+                status: 'pending_save',
+                source: data.metricsSource || 'tiktok',
+                reason: `Views ${Number(m.views || 0).toLocaleString('id-ID')} | Likes ${Number(m.likes || 0).toLocaleString('id-ID')} | Komen ${Number(m.comments || 0).toLocaleString('id-ID')} | Share ${Number(m.shares || 0).toLocaleString('id-ID')}${m.durationStr ? ` | Durasi ${m.durationStr}` : ''} | Post ${postStr} (menunggu simpan DB)`
+              });
+            } catch (err: any) {
               totalFailed += 1;
+              chunkLogs.push({
+                id: logId,
+                timestamp: ts,
+                videoDbId: target.videoDbId,
+                username: target.username,
+                contentUid: target.contentUid,
+                linkUrl: target.linkUrl,
+                status: 'failed',
+                reason: `Network/Fetch error: ${err?.message || 'Gagal menghubungi API /api/expand-tiktok'}`
+              });
             }
           })
         );
+
+        appendSyncLogs(chunkLogs);
 
         if (chunkHadRateLimit) {
           cleanChunks = 0;
@@ -2216,13 +2405,20 @@ export default function CampaignVideoPage({
       await flushPendingUpdates();
     } finally {
       const stoppedEarly = syncStopRef.current;
+      const finishedAt = formatWibTimeNow();
       setIsSyncingPublic(false);
       setSyncPublicSummary({
         stoppedEarly,
+        totalTarget: targets.length,
         updated: totalUpdated,
         skipped: totalSkipped,
-        failed: totalFailed
+        failed: totalFailed,
+        startedAt,
+        finishedAt
       });
+      if (totalFailed > 0) {
+        setSyncLogOpen(true);
+      }
       await fetchApprovedCreators(0, true);
     }
   };
@@ -2368,10 +2564,19 @@ export default function CampaignVideoPage({
                       <Loader2 className="w-4 h-4 animate-spin text-cyan-600" />
                       <span>{syncPublicProgress.currentLabel}</span>
                     </div>
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2">
                       <span className="font-mono text-cyan-800 font-semibold">
                         {syncPublicProgress.current}/{syncPublicProgress.total}
                       </span>
+                      {syncLogs.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSyncLogOpen(prev => !prev)}
+                          className="px-2.5 py-1 text-[11px] font-semibold bg-white border border-cyan-300 text-cyan-800 hover:bg-cyan-100 rounded-md transition-colors"
+                        >
+                          {syncLogOpen ? 'Sembunyikan Log' : `Lihat Log (${syncLogs.length})`}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => { syncStopRef.current = true; }}
@@ -2398,24 +2603,182 @@ export default function CampaignVideoPage({
               )}
 
               {!isSyncingPublic && syncPublicSummary && (
-                <div className="bg-emerald-50/90 border border-emerald-200 rounded-lg p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900">
+                <div className={`border rounded-lg p-3 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                  syncPublicSummary.failed > 0
+                    ? 'bg-amber-50/90 border-amber-200 text-amber-950'
+                    : 'bg-emerald-50/90 border-emerald-200 text-emerald-900'
+                }`}>
                   <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    {syncPublicSummary.failed > 0 ? (
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    )}
                     <span>
                       {syncPublicSummary.stoppedEarly ? 'Sync metrik publik dihentikan: ' : 'Sync metrik publik selesai: '}
-                      <strong>{syncPublicSummary.updated} video diperbarui</strong>
-                      {syncPublicSummary.skipped > 0 ? `, ${syncPublicSummary.skipped} dilewati (sudah data TikTok resmi)` : ''}
-                      {syncPublicSummary.failed > 0 ? `, ${syncPublicSummary.failed} gagal/ID tidak valid` : ''}.
+                      <strong>{syncPublicSummary.updated} berhasil</strong>
+                      {syncPublicSummary.skipped > 0 ? `, ${syncPublicSummary.skipped} dilewati (TikTok resmi)` : ''}
+                      {syncPublicSummary.failed > 0 ? `, ${syncPublicSummary.failed} gagal` : ''}
+                      <span className="text-[11px] opacity-80 ml-1.5">({syncPublicSummary.startedAt}–{syncPublicSummary.finishedAt} WIB)</span>
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setSyncPublicSummary(null)}
-                    className="p-1 text-emerald-700 hover:bg-emerald-100 rounded"
-                    title="Tutup notifikasi"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {syncLogs.length > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleCopySyncLogs('all')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md transition-colors"
+                        >
+                          {copiedSyncLog === 'all' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>{copiedSyncLog === 'all' ? 'Log Tersalin!' : 'Salin Log'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSyncLogOpen(prev => !prev)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md transition-colors"
+                        >
+                          {syncLogOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                          <span>{syncLogOpen ? 'Tutup Log' : `Detail Log (${syncLogs.length})`}</span>
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSyncPublicSummary(null);
+                        setSyncLogOpen(false);
+                      }}
+                      className="p-1 text-slate-500 hover:bg-white/70 rounded"
+                      title="Tutup notifikasi"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {syncLogOpen && syncLogs.length > 0 && (
+                <div className="bg-white border border-slate-200 rounded-lg overflow-hidden shadow-xs">
+                  <div className="px-3 py-2 bg-slate-100/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-bold text-slate-700 mr-1">Log Sync Metrik Publik:</span>
+                      {(['all', 'failed', 'success', 'skipped'] as const).map(fKey => {
+                        const cnt = fKey === 'all'
+                          ? syncLogs.length
+                          : syncLogs.filter(l => l.status === fKey).length;
+                        const labelMap: Record<typeof fKey, string> = {
+                          all: 'Semua',
+                          failed: 'Gagal',
+                          success: 'Berhasil',
+                          skipped: 'Dilewati'
+                        };
+                        return (
+                          <button
+                            key={fKey}
+                            type="button"
+                            onClick={() => setSyncLogFilter(fKey)}
+                            className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors ${
+                              syncLogFilter === fKey
+                                ? fKey === 'failed'
+                                  ? 'bg-rose-600 text-white'
+                                  : fKey === 'success'
+                                    ? 'bg-emerald-600 text-white'
+                                    : fKey === 'skipped'
+                                      ? 'bg-amber-600 text-white'
+                                      : 'bg-indigo-600 text-white'
+                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                            }`}
+                          >
+                            {labelMap[fKey]} ({cnt})
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {syncLogs.some(l => l.status === 'failed') && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopySyncLogs('failed')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 rounded transition-colors"
+                        >
+                          {copiedSyncLog === 'failed' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                          <span>{copiedSyncLog === 'failed' ? 'Tersalin!' : 'Salin yg Gagal'}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleCopySyncLogs('all')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 rounded transition-colors"
+                      >
+                        {copiedSyncLog === 'all' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                        <span>{copiedSyncLog === 'all' ? 'Tersalin!' : 'Salin Semua Log'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSyncLogOpen(false)}
+                        className="p-1 text-slate-500 hover:bg-slate-200 rounded"
+                        title="Tutup Panel Log"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 text-[11px]">
+                    {syncLogs
+                      .filter(l => syncLogFilter === 'all' || l.status === syncLogFilter)
+                      .map((entry, idx) => (
+                        <div key={entry.id} className="px-3 py-2 flex flex-col gap-0.5 hover:bg-slate-50/80">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-slate-400 font-mono">#{idx + 1}</span>
+                              {entry.status === 'success' && (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                                  BERHASIL
+                                </span>
+                              )}
+                              {entry.status === 'failed' && (
+                                <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-bold text-[10px]">
+                                  GAGAL
+                                </span>
+                              )}
+                              {entry.status === 'skipped' && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[10px]">
+                                  DILEWATI
+                                </span>
+                              )}
+                              {entry.status === 'pending_save' && (
+                                <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 font-bold text-[10px]">
+                                  MENYIMPAN
+                                </span>
+                              )}
+                              <span className="font-semibold text-slate-800">@{entry.username}</span>
+                              <span className="text-slate-400 font-mono">dbId:{entry.videoDbId}</span>
+                              {entry.contentUid && (
+                                <span className="text-slate-400 font-mono">uid:{entry.contentUid}</span>
+                              )}
+                              {entry.source && (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono text-[10px]">
+                                  via:{entry.source}
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-slate-400 font-mono text-[10px]">{entry.timestamp}</span>
+                          </div>
+                          <a
+                            href={entry.linkUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-indigo-600 hover:underline truncate font-mono text-[10px]"
+                          >
+                            {entry.linkUrl}
+                          </a>
+                          <div className={entry.status === 'failed' ? 'text-rose-700 font-medium' : entry.status === 'skipped' ? 'text-amber-700' : 'text-slate-600'}>
+                            {entry.reason}
+                          </div>
+                        </div>
+                      ))}
+                  </div>
                 </div>
               )}
 

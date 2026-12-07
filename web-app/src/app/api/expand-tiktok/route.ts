@@ -197,7 +197,9 @@ function toIsoPostTime(rawCreateTime: unknown): string | null {
 const hasUsername = (url: string) => /tiktok\.com\/@([a-zA-Z0-9_.-]+)\//.test(url);
 const hasVideoId = (url: string) => /\/(?:video|photo)\/(\d+)/.test(url);
 
-async function fetchVideoMetadataFromTikwm(url: string): Promise<TikTokPublicMetrics | null> {
+async function fetchVideoMetadataFromTikwm(
+  url: string
+): Promise<{ metrics: TikTokPublicMetrics | null; error?: string }> {
   try {
     const apiUrl = `https://www.tikwm.com/api/?url=${encodeURIComponent(url)}`;
     const res = await fetch(apiUrl, {
@@ -205,32 +207,49 @@ async function fetchVideoMetadataFromTikwm(url: string): Promise<TikTokPublicMet
       signal: AbortSignal.timeout(6000),
       cache: 'no-store',
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      return { metrics: null, error: `TikWM HTTP ${res.status}` };
+    }
     const json = await res.json();
     const d = json?.data;
-    if (!d || typeof d !== 'object') return null;
+    if (!d || typeof d !== 'object') {
+      const tikwmMsg = typeof json?.msg === 'string' && json.msg.trim() ? json.msg.trim() : null;
+      const codeStr = json?.code !== undefined ? `code=${json.code}` : 'tanpa data';
+      return {
+        metrics: null,
+        error: tikwmMsg ? `TikWM: ${tikwmMsg}` : `TikWM gagal (${codeStr})`,
+      };
+    }
 
     const uniqueId = d?.author?.unique_id;
     const username = uniqueId && typeof uniqueId === 'string' ? uniqueId.toLowerCase().trim() : null;
     const { durationSec, durationStr } = formatDurationSeconds(d.duration);
 
     return {
-      username,
-      views: Math.max(0, Math.round(Number(d.play_count) || 0)),
-      likes: Math.max(0, Math.round(Number(d.digg_count) || 0)),
-      comments: Math.max(0, Math.round(Number(d.comment_count) || 0)),
-      shares: Math.max(0, Math.round(Number(d.share_count) || 0)),
-      durationSec,
-      durationStr,
-      postTime: toIsoPostTime(d.create_time),
+      metrics: {
+        username,
+        views: Math.max(0, Math.round(Number(d.play_count) || 0)),
+        likes: Math.max(0, Math.round(Number(d.digg_count) || 0)),
+        comments: Math.max(0, Math.round(Number(d.comment_count) || 0)),
+        shares: Math.max(0, Math.round(Number(d.share_count) || 0)),
+        durationSec,
+        durationStr,
+        postTime: toIsoPostTime(d.create_time),
+      },
     };
-  } catch (err) {
+  } catch (err: any) {
     console.error('[expand-tiktok] TikWM fallback failed:', err);
-    return null;
+    const isTimeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
+    return {
+      metrics: null,
+      error: isTimeout ? 'TikWM timeout (>6 dtk)' : `TikWM error: ${err?.message || 'gagal koneksi'}`,
+    };
   }
 }
 
-async function extractVideoMetadataWithCurl(url: string): Promise<TikTokPublicMetrics | null> {
+async function extractVideoMetadataWithCurl(
+  url: string
+): Promise<{ metrics: TikTokPublicMetrics | null; error?: string }> {
   try {
     const { stdout } = await execFileAsync('curl', [
       '-s',
@@ -239,6 +258,10 @@ async function extractVideoMetadataWithCurl(url: string): Promise<TikTokPublicMe
       '-A', UA,
       url
     ]);
+    if (!stdout || !stdout.trim()) {
+      return { metrics: null, error: 'Curl HTML: respons kosong / timeout' };
+    }
+
     const uMatch = stdout.match(/"author":\{"id":.*?"uniqueId":"([^"]+)"/) || stdout.match(/"uniqueId":"([^"]+)"/);
     const username = uMatch?.[1] ? uMatch[1].toLowerCase().trim() : null;
 
@@ -254,21 +277,32 @@ async function extractVideoMetadataWithCurl(url: string): Promise<TikTokPublicMe
     const rawDuration = readNumField('duration');
     const rawCreateTime = readNumField('createTime');
 
-    if (!username && views === 0 && likes === 0 && rawCreateTime === 0) return null;
+    if (!username && views === 0 && likes === 0 && rawCreateTime === 0) {
+      const lower = stdout.toLowerCase();
+      if (lower.includes('captcha') || lower.includes('verify-center')) {
+        return { metrics: null, error: 'Curl HTML: terblokir CAPTCHA TikTok' };
+      }
+      return { metrics: null, error: 'Curl HTML: metadata tidak ditemukan (video private/dihapus/ID tidak valid)' };
+    }
 
     const { durationSec, durationStr } = formatDurationSeconds(rawDuration);
     return {
-      username,
-      views,
-      likes,
-      comments,
-      shares,
-      durationSec,
-      durationStr,
-      postTime: toIsoPostTime(rawCreateTime),
+      metrics: {
+        username,
+        views,
+        likes,
+        comments,
+        shares,
+        durationSec,
+        durationStr,
+        postTime: toIsoPostTime(rawCreateTime),
+      },
     };
-  } catch {
-    return null;
+  } catch (err: any) {
+    return {
+      metrics: null,
+      error: `Curl error: ${err?.message || 'gagal eksekusi'}`,
+    };
   }
 }
 
@@ -392,6 +426,8 @@ export async function POST(request: Request) {
     }
 
     let scrapedMetrics: TikTokPublicMetrics | null = null;
+    let metricsSource: 'tikwm' | 'curl' | null = null;
+    let metricsError: string | null = null;
     const needAuthorFallback = !hasUsername(finalUrl);
 
     if (needAuthorFallback || fetchMetrics) {
@@ -401,37 +437,42 @@ export async function POST(request: Request) {
 
       // Jangan scrape metrik kalau link ternyata Photo Mode / bukan video
       const lookupTarget = inputIsShort && needAuthorFallback ? rawInputUrl : finalUrl;
-      const tikwmMeta = await fetchVideoMetadataFromTikwm(lookupTarget);
+      const tikwmRes = await fetchVideoMetadataFromTikwm(lookupTarget);
 
-      if (tikwmMeta) {
-        scrapedMetrics = tikwmMeta;
-        if (needAuthorFallback && tikwmMeta.username && contentId) {
-          finalUrl = `https://www.tiktok.com/@${tikwmMeta.username}/${contentType}/${contentId}`;
+      if (tikwmRes.metrics) {
+        scrapedMetrics = tikwmRes.metrics;
+        metricsSource = 'tikwm';
+        if (needAuthorFallback && tikwmRes.metrics.username && contentId) {
+          finalUrl = `https://www.tiktok.com/@${tikwmRes.metrics.username}/${contentType}/${contentId}`;
         }
       } else {
-        const curlMeta = await extractVideoMetadataWithCurl(lookupTarget);
-        if (curlMeta) {
-          scrapedMetrics = curlMeta;
-          if (needAuthorFallback && curlMeta.username && contentId) {
-            finalUrl = `https://www.tiktok.com/@${curlMeta.username}/${contentType}/${contentId}`;
+        const curlRes = await extractVideoMetadataWithCurl(lookupTarget);
+        if (curlRes.metrics) {
+          scrapedMetrics = curlRes.metrics;
+          metricsSource = 'curl';
+          if (needAuthorFallback && curlRes.metrics.username && contentId) {
+            finalUrl = `https://www.tiktok.com/@${curlRes.metrics.username}/${contentType}/${contentId}`;
           }
-        } else if (needAuthorFallback && contentId && contentType === 'video') {
-          // Fallback oEmbed (hanya username author, tanpa views/likes)
-          try {
-            const oembedUrl = `https://www.tiktok.com/oembed?url=https://www.tiktok.com/video/${contentId}`;
-            const oembedRes = await fetch(oembedUrl, {
-              headers: { 'User-Agent': UA, 'Accept': 'application/json' },
-              signal: AbortSignal.timeout(TIMEOUT_MS),
-              cache: 'no-store',
-            });
-            if (oembedRes.ok) {
-              const oembedData = await oembedRes.json();
-              if (oembedData?.author_unique_id) {
-                finalUrl = `https://www.tiktok.com/@${oembedData.author_unique_id}/video/${contentId}`;
+        } else {
+          metricsError = [tikwmRes.error, curlRes.error].filter(Boolean).join(' | ') || 'Gagal mengambil metrik publik';
+          if (needAuthorFallback && contentId && contentType === 'video') {
+            // Fallback oEmbed (hanya username author, tanpa views/likes)
+            try {
+              const oembedUrl = `https://www.tiktok.com/oembed?url=https://www.tiktok.com/video/${contentId}`;
+              const oembedRes = await fetch(oembedUrl, {
+                headers: { 'User-Agent': UA, 'Accept': 'application/json' },
+                signal: AbortSignal.timeout(TIMEOUT_MS),
+                cache: 'no-store',
+              });
+              if (oembedRes.ok) {
+                const oembedData = await oembedRes.json();
+                if (oembedData?.author_unique_id) {
+                  finalUrl = `https://www.tiktok.com/@${oembedData.author_unique_id}/video/${contentId}`;
+                }
               }
+            } catch (err) {
+              console.error('Failed to fetch oEmbed for username:', err);
             }
-          } catch (err) {
-            console.error('Failed to fetch oEmbed for username:', err);
           }
         }
       }
@@ -456,6 +497,8 @@ export async function POST(request: Request) {
       expandedUrl: finalUrl,
       cached,
       metrics: scrapedMetrics,
+      metricsSource,
+      metricsError,
     });
   } catch (error: any) {
     // Timeout TikTok = dia menahan. Balas 504 supaya client tahu ini rate limit,

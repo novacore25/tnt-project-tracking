@@ -58,6 +58,7 @@ export interface StagingVideoItem {
   scrapedShares?: number;
   scrapedDuration?: string | null;
   scrapedPostTime?: string | null;
+  scrapeNote?: string | null;
 }
 
 export interface CampaignCreatorOption {
@@ -356,6 +357,7 @@ export default function ImportVideoClient({
         let scrapeDelay = SCRAPE_BASE_DELAY;
         let cleanScrapeChunks = 0;
         const scrapedById = new Map<string, any>();
+        const scrapeNoteById = new Map<string, string>();
 
         for (let i = 0; i < scrapeTargets.length; i += SCRAPE_BATCH) {
           const chunk = scrapeTargets.slice(i, i + SCRAPE_BATCH);
@@ -368,15 +370,30 @@ export default function ImportVideoClient({
                   body: JSON.stringify({ url: item.expandedUrl || item.originalUrl, fetchMetrics: true })
                 });
                 const data = await res.json();
-                return { id: item.id, ok: res.ok, metrics: data?.metrics || null, rateLimited: res.status === 429 || res.status === 504 };
-              } catch {
-                return { id: item.id, ok: false, metrics: null, rateLimited: false };
+                return {
+                  id: item.id,
+                  ok: res.ok,
+                  metrics: data?.metrics || null,
+                  errorNote: !res.ok
+                    ? `HTTP ${res.status}: ${data?.error || 'Gagal menghubungi API'}`
+                    : (data?.metricsError || null),
+                  rateLimited: res.status === 429 || res.status === 504
+                };
+              } catch (err: any) {
+                return {
+                  id: item.id,
+                  ok: false,
+                  metrics: null,
+                  errorNote: `Network error: ${err?.message || 'gagal request'}`,
+                  rateLimited: false
+                };
               }
             })
           );
 
           for (const r of chunkRes) {
             if (r.metrics) scrapedById.set(r.id, r.metrics);
+            else if (r.errorNote) scrapeNoteById.set(r.id, r.errorNote);
           }
 
           if (chunkRes.some(r => r.rateLimited || !r.ok)) {
@@ -401,7 +418,12 @@ export default function ImportVideoClient({
 
         verifiedList = verifiedList.map(item => {
           const m = scrapedById.get(item.id);
-          if (!m || item.isConnectedOrganic) return item;
+          if (item.isConnectedOrganic) return item;
+          if (!m) {
+            return scrapeNoteById.has(item.id)
+              ? { ...item, scrapeNote: scrapeNoteById.get(item.id) || null }
+              : item;
+          }
           return {
             ...item,
             scrapedViews: Number(m.views || 0),
@@ -410,6 +432,7 @@ export default function ImportVideoClient({
             scrapedShares: Number(m.shares || 0),
             scrapedDuration: m.durationStr || null,
             scrapedPostTime: m.postTime || null,
+            scrapeNote: null,
           };
         });
       }
@@ -1254,6 +1277,13 @@ export default function ImportVideoClient({
                                   </div>
                                 )}
                               </div>
+                            ) : item.scrapeNote ? (
+                              <span
+                                className="text-[10px] text-rose-600 leading-snug block max-w-[190px]"
+                                title={item.scrapeNote}
+                              >
+                                Gagal tarik metrik: {item.scrapeNote}
+                              </span>
                             ) : (
                               <span className="text-slate-400 text-[11px]">-</span>
                             )}

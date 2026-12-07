@@ -1931,15 +1931,18 @@ export async function updateExistingVideosScrapedMetricsAction(
 
     let updatedCount = 0;
     let skippedConnectedCount = 0;
+    const updatedVideoIds: number[] = [];
+    const skippedVideoIds: number[] = [];
 
     await db.transaction(async (tx) => {
       for (const u of updates) {
+        const videoDbId = Number(u.videoDbId);
         const cleanUid = String(u.contentUid || '').replace(/^video_/, '').trim();
         if (cleanUid && connectedInOrganicSet.has(cleanUid)) {
           skippedConnectedCount++;
+          if (Number.isFinite(videoDbId) && videoDbId > 0) skippedVideoIds.push(videoDbId);
           continue;
         }
-        const videoDbId = Number(u.videoDbId);
         if (!Number.isFinite(videoDbId) || videoDbId <= 0) continue;
 
         const sViews = Math.max(0, Math.round(Number(u.scrapedViews) || 0));
@@ -1965,13 +1968,14 @@ export async function updateExistingVideosScrapedMetricsAction(
             AND cc.campaign_id = ${campaignId}
         `);
         updatedCount++;
+        updatedVideoIds.push(videoDbId);
       }
     });
 
     revalidatePath(`/campaigns/${campaignId}/video`);
     revalidatePath(`/campaigns/${campaignId}/performa`);
 
-    return { success: true, updatedCount, skippedConnectedCount };
+    return { success: true, updatedCount, skippedConnectedCount, updatedVideoIds, skippedVideoIds };
   } catch (err: any) {
     console.error('updateExistingVideosScrapedMetricsAction error:', err);
     return { success: false, updatedCount: 0, error: err.message };
