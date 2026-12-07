@@ -2165,8 +2165,8 @@ export default function CampaignVideoPage({
       currentLabel: 'Memulai sinkronisasi metrik publik...'
     });
 
-    const BATCH_SIZE = 2;
-    const BASE_DELAY_MS = 1800;
+    const BATCH_SIZE = 1;
+    const BASE_DELAY_MS = 1250;
     const MAX_DELAY_MS = 10000;
     let currentDelay = BASE_DELAY_MS;
     let cleanChunks = 0;
@@ -2301,10 +2301,10 @@ export default function CampaignVideoPage({
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ url: target.linkUrl, fetchMetrics: true })
               });
-              if (res.status === 429 || res.status === 504) {
+              const data = await res.json().catch(() => null);
+              if (res.status === 429 || res.status === 504 || data?.rateLimited) {
                 chunkHadRateLimit = true;
               }
-              const data = await res.json().catch(() => null);
               if (!res.ok || !data?.metrics) {
                 totalFailed += 1;
                 const reasonText = !res.ok

@@ -351,8 +351,8 @@ export default function ImportVideoClient({
       );
 
       if (scrapeTargets.length > 0) {
-        const SCRAPE_BATCH = 2;
-        const SCRAPE_BASE_DELAY = 1800;
+        const SCRAPE_BATCH = 1;
+        const SCRAPE_BASE_DELAY = 1250;
         const MAX_DELAY_MS = 10000;
         let scrapeDelay = SCRAPE_BASE_DELAY;
         let cleanScrapeChunks = 0;
@@ -377,7 +377,7 @@ export default function ImportVideoClient({
                   errorNote: !res.ok
                     ? `HTTP ${res.status}: ${data?.error || 'Gagal menghubungi API'}`
                     : (data?.metricsError || null),
-                  rateLimited: res.status === 429 || res.status === 504
+                  rateLimited: res.status === 429 || res.status === 504 || Boolean(data?.rateLimited)
                 };
               } catch (err: any) {
                 return {
