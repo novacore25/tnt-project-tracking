@@ -223,6 +223,7 @@ export async function fetchStagingCreatorsAction(params: {
   filterGmvStatus?: string;
   filterStatusStaging?: string;
   filterLevel?: string;
+  filterChannel?: string;
   sortBy?: string;
 }) {
   await requireAuthenticatedUser();
@@ -237,6 +238,7 @@ export async function fetchStagingCreatorsAction(params: {
     filterGmvStatus = '',
     filterStatusStaging = 'all',
     filterLevel = '',
+    filterChannel = '',
     sortBy = 'scraped_at_desc',
   } = params;
 
@@ -270,6 +272,37 @@ export async function fetchStagingCreatorsAction(params: {
     whereConditions.push(sql`cs.level = ${Number(filterLevel)}`);
   }
 
+  if (filterChannel === 'hybrid') {
+    whereConditions.push(sql`COALESCE(cs.pct_live, 0) >= 25 AND COALESCE(cs.pct_video, 0) >= 25`);
+  } else if (filterChannel === 'live_dominant') {
+    whereConditions.push(sql`
+      NOT (COALESCE(cs.pct_live, 0) >= 25 AND COALESCE(cs.pct_video, 0) >= 25)
+      AND (COALESCE(cs.pct_live, 0) > 0 OR COALESCE(cs.gmv_30d_live, 0) > 0)
+      AND COALESCE(cs.pct_live, 0) >= COALESCE(cs.pct_video, 0)
+      AND COALESCE(cs.pct_live, 0) >= COALESCE(cs.pct_showcase, 0)
+      AND COALESCE(cs.gmv_30d_live, 0) >= COALESCE(cs.gmv_30d_video, 0)
+    `);
+  } else if (filterChannel === 'video_dominant') {
+    whereConditions.push(sql`
+      NOT (COALESCE(cs.pct_live, 0) >= 25 AND COALESCE(cs.pct_video, 0) >= 25)
+      AND (COALESCE(cs.pct_video, 0) > 0 OR COALESCE(cs.gmv_30d_video, 0) > 0)
+      AND COALESCE(cs.pct_video, 0) >= COALESCE(cs.pct_live, 0)
+      AND COALESCE(cs.pct_video, 0) >= COALESCE(cs.pct_showcase, 0)
+      AND COALESCE(cs.gmv_30d_video, 0) >= COALESCE(cs.gmv_30d_live, 0)
+    `);
+  } else if (filterChannel === 'showcase_dominant') {
+    whereConditions.push(sql`
+      NOT (COALESCE(cs.pct_live, 0) >= 25 AND COALESCE(cs.pct_video, 0) >= 25)
+      AND (COALESCE(cs.pct_showcase, 0) > 0 OR COALESCE(cs.gmv_30d_showcase, 0) > 0)
+      AND COALESCE(cs.pct_showcase, 0) > COALESCE(cs.pct_live, 0)
+      AND COALESCE(cs.pct_showcase, 0) > COALESCE(cs.pct_video, 0)
+    `);
+  } else if (filterChannel === 'has_live') {
+    whereConditions.push(sql`(COALESCE(cs.gmv_30d_live, 0) > 0 OR COALESCE(cs.pct_live, 0) > 0)`);
+  } else if (filterChannel === 'has_video') {
+    whereConditions.push(sql`(COALESCE(cs.gmv_30d_video, 0) > 0 OR COALESCE(cs.pct_video, 0) > 0)`);
+  }
+
   const whereClause =
     whereConditions.length > 0
       ? sql`WHERE ${sql.join(whereConditions, sql` AND `)}`
@@ -277,6 +310,8 @@ export async function fetchStagingCreatorsAction(params: {
 
   let orderClause = sql`ORDER BY cs.scraped_at DESC, cs.id DESC`;
   if (sortBy === 'gmv_desc') orderClause = sql`ORDER BY cs.gmv_30d DESC NULLS LAST, cs.id DESC`;
+  else if (sortBy === 'gmv_live_desc') orderClause = sql`ORDER BY cs.gmv_30d_live DESC NULLS LAST, cs.id DESC`;
+  else if (sortBy === 'gmv_video_desc') orderClause = sql`ORDER BY cs.gmv_30d_video DESC NULLS LAST, cs.id DESC`;
   else if (sortBy === 'followers_desc') orderClause = sql`ORDER BY cs.followers DESC NULLS LAST, cs.id DESC`;
   else if (sortBy === 'video_views_desc') orderClause = sql`ORDER BY cs.avg_video_views DESC NULLS LAST, cs.id DESC`;
   else if (sortBy === 'live_views_desc') orderClause = sql`ORDER BY cs.avg_live_views DESC NULLS LAST, cs.id DESC`;

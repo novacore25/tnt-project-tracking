@@ -48,6 +48,48 @@ function formatCompact(val: number | string | null | undefined): string {
   return num.toLocaleString('id-ID');
 }
 
+function getCreatorChannelBadge(r: StagingCreatorRecord): {
+  label: string;
+  className: string;
+} | null {
+  const pctLive = toNum(r.pct_live);
+  const pctVideo = toNum(r.pct_video);
+  const pctShowcase = toNum(r.pct_showcase);
+  const gmvLive = toNum(r.gmv_30d_live);
+  const gmvVideo = toNum(r.gmv_30d_video);
+  const gmvShowcase = toNum(r.gmv_30d_showcase);
+
+  if (pctLive === 0 && pctVideo === 0 && pctShowcase === 0 && gmvLive === 0 && gmvVideo === 0 && gmvShowcase === 0) {
+    return null;
+  }
+
+  if (pctLive >= 25 && pctVideo >= 25) {
+    return {
+      label: '⚡ Hybrid Video & LIVE',
+      className: 'bg-purple-100 text-purple-800 border-purple-200',
+    };
+  }
+  if ((pctLive > 0 || gmvLive > 0) && pctLive >= pctVideo && pctLive >= pctShowcase && gmvLive >= gmvVideo) {
+    return {
+      label: '🔴 Kreator LIVE',
+      className: 'bg-rose-100 text-rose-800 border-rose-200',
+    };
+  }
+  if ((pctVideo > 0 || gmvVideo > 0) && pctVideo >= pctLive && pctVideo >= pctShowcase && gmvVideo >= gmvLive) {
+    return {
+      label: '🎬 Kreator Video',
+      className: 'bg-blue-100 text-blue-800 border-blue-200',
+    };
+  }
+  if (pctShowcase > 0 || gmvShowcase > 0) {
+    return {
+      label: '🛍️ Dominan Cards',
+      className: 'bg-amber-100 text-amber-800 border-amber-200',
+    };
+  }
+  return null;
+}
+
 export default function StagingCreatorPage() {
   const { campaigns } = useDatabaseStore();
   const [rows, setRows] = useState<StagingCreatorRecord[]>([]);
@@ -86,6 +128,7 @@ export default function StagingCreatorPage() {
   const [filterNiche, setFilterNiche] = useState('');
   const [filterGmvStatus, setFilterGmvStatus] = useState('');
   const [filterStatusStaging, setFilterStatusStaging] = useState('all');
+  const [filterChannel, setFilterChannel] = useState('');
   const [sortBy, setSortBy] = useState('scraped_at_desc');
 
   // Selection
@@ -116,6 +159,7 @@ export default function StagingCreatorPage() {
         filterNiche,
         filterGmvStatus,
         filterStatusStaging,
+        filterChannel,
         sortBy,
       });
       setRows(res.data || []);
@@ -132,7 +176,7 @@ export default function StagingCreatorPage() {
     } finally {
       setLoading(false);
     }
-  }, [pageNum, pageSize, search, filterCampaign, filterNiche, filterGmvStatus, filterStatusStaging, sortBy]);
+  }, [pageNum, pageSize, search, filterCampaign, filterNiche, filterGmvStatus, filterStatusStaging, filterChannel, sortBy]);
 
   const checkAndConsumeIncomingExtensionBatch = useCallback(async () => {
     try {
@@ -515,6 +559,23 @@ export default function StagingCreatorPage() {
           </select>
 
           <select
+            value={filterChannel}
+            onChange={(e) => {
+              setFilterChannel(e.target.value);
+              setPageNum(0);
+            }}
+            className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white font-medium text-slate-800"
+          >
+            <option value="">📊 Semua Channel GMV</option>
+            <option value="live_dominant">🔴 Dominan Kreator LIVE</option>
+            <option value="video_dominant">🎬 Dominan Kreator Video</option>
+            <option value="hybrid">⚡ Hybrid (Video &amp; LIVE ≥ 25%)</option>
+            <option value="showcase_dominant">🛍️ Dominan Cards/Showcase</option>
+            <option value="has_live">🔴 Ada Penjualan LIVE (&gt; Rp 0)</option>
+            <option value="has_video">🎬 Ada Penjualan Video (&gt; Rp 0)</option>
+          </select>
+
+          <select
             value={sortBy}
             onChange={(e) => {
               setSortBy(e.target.value);
@@ -524,6 +585,8 @@ export default function StagingCreatorPage() {
           >
             <option value="scraped_at_desc">Urut: Terbaru Di-scrape</option>
             <option value="gmv_desc">Urut: GMV 30D Tertinggi</option>
+            <option value="gmv_live_desc">Urut: GMV LIVE Tertinggi</option>
+            <option value="gmv_video_desc">Urut: GMV Video Tertinggi</option>
             <option value="followers_desc">Urut: Followers Tertinggi</option>
             <option value="video_views_desc">Urut: Avg. Video Views Tertinggi</option>
             <option value="live_views_desc">Urut: Avg. LIVE Views Tertinggi</option>
@@ -800,7 +863,41 @@ export default function StagingCreatorPage() {
                           >
                             {r.gmv_status || 'RIIL'}
                           </span>
+                          {(() => {
+                            const chBadge = getCreatorChannelBadge(r);
+                            return chBadge ? (
+                              <span className={`px-1.5 py-0.5 text-[10px] font-bold rounded border ${chBadge.className}`}>
+                                {chBadge.label}
+                              </span>
+                            ) : null;
+                          })()}
                         </div>
+
+                        {(toNum(r.pct_live) > 0 || toNum(r.pct_video) > 0 || toNum(r.pct_showcase) > 0) && (
+                          <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden flex">
+                            {toNum(r.pct_live) > 0 && (
+                              <div
+                                className="h-full bg-rose-500"
+                                style={{ width: `${Math.min(100, toNum(r.pct_live))}%` }}
+                                title={`LIVE ${toNum(r.pct_live)}%`}
+                              />
+                            )}
+                            {toNum(r.pct_video) > 0 && (
+                              <div
+                                className="h-full bg-blue-500"
+                                style={{ width: `${Math.min(100, toNum(r.pct_video))}%` }}
+                                title={`Video ${toNum(r.pct_video)}%`}
+                              />
+                            )}
+                            {toNum(r.pct_showcase) > 0 && (
+                              <div
+                                className="h-full bg-amber-400"
+                                style={{ width: `${Math.min(100, toNum(r.pct_showcase))}%` }}
+                                title={`Cards ${toNum(r.pct_showcase)}%`}
+                              />
+                            )}
+                          </div>
+                        )}
 
                         <div className="space-y-1 text-[11px] bg-slate-50 p-2 rounded-lg border border-slate-100">
                           <div className="flex items-center justify-between">
