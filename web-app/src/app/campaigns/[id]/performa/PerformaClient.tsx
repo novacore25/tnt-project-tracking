@@ -104,6 +104,7 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
   const [masterConcepts, setMasterConcepts] = useState<any[]>([]);
   const [selectedConcept, setSelectedConcept] = useState<any>(null);
   const [aliasMap, setAliasMap] = useState<Record<string, string>>({});
+  const [videoMetricsMap, setVideoMetricsMap] = useState<Record<string, { views: number; likes: number; gmv: number; itemsSold: number }>>({});
 
   // Column Visibility for "Performa per Kreator" Table
   const [visibleColumns, setVisibleColumns] = useState<{
@@ -818,6 +819,40 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
       });
       setWinningProducts(calculatedWinningProducts);
 
+      // 5. Build per-video UID metrics map (organic_videos + scraped fallback & sales by content_uid)
+      // Dipakai oleh Winning Concepts agar menghitung per video, bukan per total kreator (cegah multi-counting)
+      const salesByUidMap = new Map<string, { gmv: number; quantity: number }>();
+      (salesData || []).forEach((s: any) => {
+        const uid = s?.content_uid ? String(s.content_uid).replace(/^video_/, '').trim() : '';
+        if (!uid || uid === '-' || uid === '0') return;
+        const cur = salesByUidMap.get(uid) || { gmv: 0, quantity: 0 };
+        cur.gmv += Number(s.gmv) || 0;
+        cur.quantity += Number(s.quantity) || 0;
+        salesByUidMap.set(uid, cur);
+      });
+
+      const nextVideoMetricsMap: Record<string, { views: number; likes: number; gmv: number; itemsSold: number }> = {};
+      (ccData || []).forEach((cc: any) => {
+        (cc.videos || []).forEach((v: any) => {
+          const rawUid = v?.content_uid ? String(v.content_uid).replace(/^video_/, '').trim() : '';
+          const linkUid = !rawUid && v?.link_video ? (String(v.link_video).match(/video\/(\d+)/)?.[1] || '') : '';
+          const uid = rawUid || linkUid;
+          if (!uid || nextVideoMetricsMap[uid]) return;
+
+          const org = orgUidMap.get(uid) || orgUidMap.get(`video_${uid}`);
+          const isOfficial = Boolean(org && (Number(org.views || 0) > 0 || Number(org.likes || 0) > 0));
+          const sInfo = salesByUidMap.get(uid) || { gmv: 0, quantity: 0 };
+
+          nextVideoMetricsMap[uid] = {
+            views: isOfficial ? Number(org!.views || 0) : Number(v.scraped_views || 0),
+            likes: isOfficial ? Number(org!.likes || 0) : Number(v.scraped_likes || 0),
+            gmv: sInfo.gmv,
+            itemsSold: sInfo.quantity,
+          };
+        });
+      });
+      setVideoMetricsMap(nextVideoMetricsMap);
+
       setBaseCreatorStats(computedStats);
   };
 
@@ -860,6 +895,15 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
       return appliedFilterType === 'include' ? match : !match;
     });
   }, [baseCreatorStats, appliedFilterType, appliedFilterUsernames]);
+
+  const effectiveConceptCreators = React.useMemo(() => {
+    if (appliedFilterType === 'none' || appliedFilterUsernames.length === 0) return localCreators;
+    return localCreators.filter((cc: any) => {
+      const uname = (cc.creators?.username || '').toLowerCase();
+      const match = appliedFilterUsernames.includes(uname);
+      return appliedFilterType === 'include' ? match : !match;
+    });
+  }, [localCreators, appliedFilterType, appliedFilterUsernames]);
 
   const [sortField, setSortField] = useState<'username' | 'gmvOrganic' | 'gmvAds' | 'totalGmv' | 'totalVt' | 'totalLive' | 'videoViews'>('totalGmv');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
@@ -1142,40 +1186,52 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
   }).slice(0, 10);
   const top10ByItemsSold = [...approvedCreatorsOnly].sort((a, b) => (b.itemsSold || 0) - (a.itemsSold || 0)).slice(0, 10);
 
-  // Winning Concepts Aggregation with Videos
+  // Winning Concepts Aggregation with Videos (dihitung per video content_uid, bukan per kreator)
   const winningConcepts = (masterConcepts || []).map((mc: any) => {
     const no = String(mc.no_konsep);
     let cVt = 0, cViews = 0, cLikes = 0, cGmv = 0, cItemsSold = 0;
     const cVideos: any[] = [];
+    const seenConceptUids = new Set<string>();
 
-    localCreators.forEach((cc: any) => {
+    effectiveConceptCreators.forEach((cc: any) => {
       const vids = cc.videos || [];
       const u = cc.creators?.username || 'creator';
       vids.forEach((v: any) => {
-        if (String(v.concept) === no) {
-          cVt++;
-          const link = v.link_video || (v.content_uid ? `https://www.tiktok.com/@${u}/video/${v.content_uid}` : '');
-          if (link) {
-            cVideos.push({
-              id: v.id,
-              link_video: link,
-              creator_username: u,
-              views: 0,
-              gmv: 0
-            });
-          }
+        if (String(v.concept) !== no) return;
+
+        const rawUid = v?.content_uid ? String(v.content_uid).replace(/^video_/, '').trim() : '';
+        const linkUid = !rawUid && v?.link_video ? (String(v.link_video).match(/video\/(\d+)/)?.[1] || '') : '';
+        const uid = rawUid || linkUid;
+
+        if (uid && seenConceptUids.has(uid)) return;
+        if (uid) seenConceptUids.add(uid);
+
+        cVt++;
+        const vm = uid ? videoMetricsMap[uid] : undefined;
+        const vViews = vm ? vm.views : Number(v.scraped_views || 0);
+        const vLikes = vm ? vm.likes : Number(v.scraped_likes || 0);
+        const vGmv = vm ? vm.gmv : 0;
+        const vSold = vm ? vm.itemsSold : 0;
+
+        cViews += vViews;
+        cLikes += vLikes;
+        cGmv += vGmv;
+        cItemsSold += vSold;
+
+        const link = v.link_video || (uid ? `https://www.tiktok.com/@${u}/video/${uid}` : '');
+        if (link) {
+          cVideos.push({
+            id: v.id,
+            link_video: link,
+            creator_username: u,
+            views: vViews,
+            gmv: vGmv
+          });
         }
       });
     });
 
-    creatorStats.forEach((c: any) => {
-      if (c.concepts && c.concepts.includes(no)) {
-        cViews += c.videoViews || 0;
-        cLikes += c.videoLikes || 0;
-        cGmv += c.gmvOrganic || 0;
-        cItemsSold += c.itemsSold || 0;
-      }
-    });
+    cVideos.sort((a, b) => (b.gmv || 0) - (a.gmv || 0) || (b.views || 0) - (a.views || 0));
 
     const erVal = cViews > 0 ? Number(((cLikes / cViews) * 100).toFixed(2)) : 0;
     return {
@@ -2072,6 +2128,14 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
                                     <p className="text-[11px] font-bold text-text truncate">
                                       @{vid.creator_username}
                                     </p>
+                                    {(Number(vid.views || 0) > 0 || Number(vid.gmv || 0) > 0) && (
+                                      <p className="text-[10px] text-text-soft">
+                                        {Number(vid.views || 0).toLocaleString()} views •{' '}
+                                        <span className="font-semibold text-emerald-700">
+                                          Rp {Number(vid.gmv || 0).toLocaleString()}
+                                        </span>
+                                      </p>
+                                    )}
                                   </div>
                                   <a
                                     href={vid.link_video}
