@@ -6,6 +6,7 @@ import { cookies } from 'next/headers';
 import { normalizeKurs } from '@/utils/computed';
 import { parseTikTokCampaignIds, matchesCampaignTikTokRow } from '@/utils/campaignFilter';
 import { calculateWinningProducts } from '@/utils/winningProducts';
+import { getConceptOptionValue, resolveMasterConcept } from '@/utils/conceptMatching';
 
 export async function loginPortal(campaignId: number, pin: string) {
   let [campaign] = await db.execute(sql`
@@ -1216,7 +1217,7 @@ export async function getPortalData(campaignId: number) {
   const top10ByItemsSold = [...approvedPerfCreators].sort((a, b) => b.items_sold - a.items_sold).slice(0, 10);
 
   // 11. Winning Concepts Performance & Showcase VT Links
-  const conceptPerfMap = new Map<number, {
+  const conceptPerfMap = new Map<string, {
     concept: any;
     total_vt: number;
     total_views: number;
@@ -1235,8 +1236,8 @@ export async function getPortalData(campaignId: number) {
 
   // Initialize concepts from DB
   (conceptsData || []).forEach((c: any) => {
-    const no = Number(c.no_konsep) || 0;
-    conceptPerfMap.set(no, {
+    const mapKey = getConceptOptionValue(c);
+    conceptPerfMap.set(mapKey, {
       concept: c,
       total_vt: 0,
       total_views: 0,
@@ -1249,12 +1250,17 @@ export async function getPortalData(campaignId: number) {
 
   // Map manual videos to concept
   manualVideos.forEach((v: any) => {
-    const conceptNo = Number(v.concept);
-    if (!conceptNo || isNaN(conceptNo)) return;
+    const rawConcept = String(v.concept ?? '').trim();
+    if (!rawConcept || rawConcept.includes('Auto-detected')) return;
 
-    if (!conceptPerfMap.has(conceptNo)) {
-      conceptPerfMap.set(conceptNo, {
-        concept: { no_konsep: conceptNo, judul_konsep: `Konsep ${conceptNo}` },
+    const matched = resolveMasterConcept(rawConcept, conceptsData || [], v.sku_id);
+    const conceptNo = matched ? Number(matched.no_konsep) : Number(rawConcept.replace(/^id:/, ''));
+    const mapKey = matched ? getConceptOptionValue(matched) : (!isNaN(conceptNo) && conceptNo > 0 ? `no:${conceptNo}` : '');
+    if (!mapKey) return;
+
+    if (!conceptPerfMap.has(mapKey)) {
+      conceptPerfMap.set(mapKey, {
+        concept: matched || { no_konsep: conceptNo, judul_konsep: `Konsep ${conceptNo}` },
         total_vt: 0,
         total_views: 0,
         total_likes: 0,
@@ -1264,7 +1270,7 @@ export async function getPortalData(campaignId: number) {
       });
     }
 
-    const cGroup = conceptPerfMap.get(conceptNo)!;
+    const cGroup = conceptPerfMap.get(mapKey)!;
     const uid = v.content_uid ? String(v.content_uid).trim() : '';
     const orgData = uid ? orgUidMap.get(uid) : null;
     const salesInfo = uid ? (salesByUid.get(uid) || { gmv: 0, quantity: 0 }) : { gmv: 0, quantity: 0 };

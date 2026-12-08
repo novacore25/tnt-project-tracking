@@ -8,6 +8,7 @@ import { exportToCSV } from "@/utils/exportCsv";
 import { normalizeKurs } from "@/utils/computed";
 import { parseTikTokCampaignIds, matchesCampaignTikTokRow } from "@/utils/campaignFilter";
 import { calculateWinningProducts } from "@/utils/winningProducts";
+import { doesVideoMatchConcept, resolveMasterConcept } from "@/utils/conceptMatching";
 import WinningProductsShowcase from "@/components/WinningProductsShowcase";
 import { formatDate } from "@/utils/formatters";
 import { useAuth } from "@/providers/AuthProvider";
@@ -1197,7 +1198,7 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
       const vids = cc.videos || [];
       const u = cc.creators?.username || 'creator';
       vids.forEach((v: any) => {
-        if (String(v.concept) !== no) return;
+        if (!doesVideoMatchConcept(v.concept, mc, masterConcepts, v.sku_id)) return;
 
         const rawUid = v?.content_uid ? String(v.content_uid).replace(/^video_/, '').trim() : '';
         const linkUid = !rawUid && v?.link_video ? (String(v.link_video).match(/video\/(\d+)/)?.[1] || '') : '';
@@ -2051,9 +2052,9 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
                 const isExpanded = !!expandedConcepts[cNo];
 
                 return (
-                  <div key={cNo} className="border border-line rounded-xl overflow-hidden hover:border-slate-300 transition-colors bg-white">
+                  <div key={item.concept?.id || `${cNo}_${idx}`} className="border border-line rounded-xl overflow-hidden hover:border-slate-300 transition-colors bg-white">
                     <div 
-                      onClick={() => toggleConceptExpand(cNo)}
+                      onClick={() => toggleConceptExpand(item.concept?.id || cNo)}
                       className="p-3.5 bg-slate-50/70 hover:bg-slate-100/60 transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
                       <div className="flex items-start sm:items-center gap-2.5 min-w-0">
@@ -2421,18 +2422,21 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
                           </Link>
                           {c.concepts && c.concepts.length > 0 && (
                             <div className="flex flex-wrap gap-1 mt-0.5">
-                              {c.concepts.map((conceptNumber: string) => (
-                                <button 
-                                  key={conceptNumber} 
-                                  onClick={() => {
-                                    const found = masterConcepts.find(mc => String(mc.no_konsep) === String(conceptNumber));
-                                    if (found) setSelectedConcept(found);
-                                  }}
-                                  className="text-[10px] font-bold bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded border border-indigo-100/50 leading-none hover:bg-indigo-100 transition-colors"
-                                >
-                                  Konsep #{conceptNumber}
-                                </button>
-                              ))}
+                              {c.concepts.map((conceptValue: string) => {
+                                const found = resolveMasterConcept(conceptValue, masterConcepts);
+                                const displayNo = found?.no_konsep ?? conceptValue;
+                                return (
+                                  <button 
+                                    key={conceptValue} 
+                                    onClick={() => {
+                                      if (found) setSelectedConcept(found);
+                                    }}
+                                    className="text-[10px] font-bold bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded border border-indigo-100/50 leading-none hover:bg-indigo-100 transition-colors"
+                                  >
+                                    Konsep #{displayNo}
+                                  </button>
+                                );
+                              })}
                             </div>
                           )}
                         </div>

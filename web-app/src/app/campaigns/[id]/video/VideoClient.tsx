@@ -5,6 +5,13 @@ import { useDatabaseStore } from "@/store/useDatabaseStore";
 // Replaced standard UI imports
 import { getCreatorType } from "@/utils/computed";
 import { formatDateTime, formatDateTimeShort, formatDate } from "@/utils/formatters";
+import {
+  getConceptOptionValue,
+  resolveMasterConcept,
+  getConceptSelectValue,
+  doesVideoMatchConcept,
+  getConceptOptionLabel,
+} from "@/utils/conceptMatching";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { AlertCircle, Link as LinkIcon, Save, Edit2, Loader2, ChevronDown, ChevronRight, Plus, PlayCircle, X, Download, ExternalLink, CheckCircle2, Clock, Film, FileVideo, RotateCw, Calendar, Info, History, Lock, Trash2, Check, Copy, Search, AlertTriangle, ShieldCheck, Sparkles } from "lucide-react";
@@ -619,8 +626,7 @@ export default function CampaignVideoPage({
         setIsExporting(true);
 
         const formattedDraftData = processedDraftsData.map((d: any, idx: number) => {
-          const conceptNum = parseInt(d.concept);
-          const matchedConcept = !isNaN(conceptNum) ? masterConcepts.find((c: any) => c.no_konsep === conceptNum) : null;
+          const matchedConcept = resolveMasterConcept(d.concept, masterConcepts, d.sku_id);
           
           return {
             'No': idx + 1,
@@ -628,7 +634,7 @@ export default function CampaignVideoPage({
             'Tier': d.creatorTier || '-',
             'No WA': d.creatorContact || '-',
             'Urutan VT': d.urutan || '-',
-            'Konsep #': d.concept || '-',
+            'Konsep #': matchedConcept?.no_konsep ?? (d.concept || '-'),
             'Judul Konsep': matchedConcept?.judul_konsep || '-',
             'Link Draft Video (GDrive)': d.link_draft || '-',
             'Status Draft': d.link_draft ? 'Sudah Setor' : 'Belum Setor',
@@ -1411,7 +1417,7 @@ export default function CampaignVideoPage({
           if (creatorVideos.length === 0 && cc.videos && cc.videos.length > 0) {
              creatorVideos = cc.videos;
           }
-          return creatorVideos.some(v => String(v.concept || '') === String(filterConcept));
+          return creatorVideos.some(v => doesVideoMatchConcept(v.concept, filterConcept, masterConcepts, v.sku_id));
        });
     }
 
@@ -1629,7 +1635,7 @@ export default function CampaignVideoPage({
     }
 
     if (filterConcept) {
-       allVids = allVids.filter(v => String(v.concept || '') === String(filterConcept));
+       allVids = allVids.filter(v => doesVideoMatchConcept(v.concept, filterConcept, masterConcepts, v.sku_id));
     }
 
     if (sortBy !== 'none') {
@@ -1770,11 +1776,11 @@ export default function CampaignVideoPage({
     }
 
     if (filterConcept) {
-      filtered = filtered.filter(d => String(d.concept || '') === String(filterConcept));
+      filtered = filtered.filter(d => doesVideoMatchConcept(d.concept, filterConcept, masterConcepts, d.sku_id));
     }
 
     return filtered;
-  }, [viewMode, listingData, localVideos, debouncedSearch, filterDraftApproval, filterDraftLink, filterDraftTiktok, filterConcept, isCreatorVisible]);
+  }, [viewMode, listingData, localVideos, debouncedSearch, filterDraftApproval, filterDraftLink, filterDraftTiktok, filterConcept, isCreatorVisible, masterConcepts]);
 
   const draftSummaryMetrics = React.useMemo(() => {
     let total = 0;
@@ -2992,8 +2998,8 @@ export default function CampaignVideoPage({
                               [...masterConcepts]
                                 .sort((a: any, b: any) => (Number(a.no_konsep) || 0) - (Number(b.no_konsep) || 0))
                                 .map((c: any) => (
-                                   <option key={c.id || c.no_konsep} value={String(c.no_konsep)}>
-                                      No. {c.no_konsep} {c.judul_konsep ? `- ${c.judul_konsep}` : ''}
+                                   <option key={c.id || c.no_konsep} value={getConceptOptionValue(c)}>
+                                      {getConceptOptionLabel(c, skus)}
                                    </option>
                                 ))
                            ) : (
@@ -3039,8 +3045,8 @@ export default function CampaignVideoPage({
                               [...masterConcepts]
                                 .sort((a: any, b: any) => (Number(a.no_konsep) || 0) - (Number(b.no_konsep) || 0))
                                 .map((c: any) => (
-                                   <option key={c.id || c.no_konsep} value={String(c.no_konsep)}>
-                                      No. {c.no_konsep} {c.judul_konsep ? `- ${c.judul_konsep}` : ''}
+                                   <option key={c.id || c.no_konsep} value={getConceptOptionValue(c)}>
+                                      {getConceptOptionLabel(c, skus)}
                                    </option>
                                 ))
                            ) : (
@@ -3231,9 +3237,6 @@ export default function CampaignVideoPage({
                             if (typeof cleanConcept === 'string' && cleanConcept.includes('Auto-detected')) {
                               cleanConcept = null;
                             }
-                            const conceptNum = parseInt(cleanConcept);
-                            const matchedConcept = !isNaN(conceptNum) ? masterConcepts.find((c: any) => c.no_konsep === conceptNum) : null;
-                            const isConceptError = cleanConcept && !matchedConcept && masterConcepts.length > 0;
 
                             let resolvedCreatorSkuId = v.sku_id;
                             let isProductLocked = Boolean(v.is_product_locked);
@@ -3248,6 +3251,10 @@ export default function CampaignVideoPage({
                             if (!resolvedCreatorSkuId && cc.assigned_sku_ids && cc.assigned_sku_ids.length === 1) {
                               resolvedCreatorSkuId = cc.assigned_sku_ids[0];
                             }
+
+                            const matchedConcept = resolveMasterConcept(cleanConcept, masterConcepts, resolvedCreatorSkuId);
+                            const conceptSelectVal = getConceptSelectValue(cleanConcept, masterConcepts, resolvedCreatorSkuId);
+                            const isConceptError = cleanConcept && !matchedConcept && masterConcepts.length > 0;
 
                             return (
                               <tr key={v.urutan}>
@@ -3278,7 +3285,7 @@ export default function CampaignVideoPage({
                                                   ? 'border-indigo-200 bg-indigo-50/50 text-slate-800 focus:border-indigo-400 focus:ring-indigo-400' 
                                                   : 'border-slate-200 bg-white text-slate-600 focus:border-slate-400'
                                             }`}
-                                            value={cleanConcept || ''}
+                                            value={conceptSelectVal}
                                             onChange={(e) => handleVideoChange(cc.id, v.urutan, 'concept', e.target.value)}
                                             disabled={!hasAccess || v.vt_approval === 'approved'}
                                             title={v.vt_approval === 'approved' ? "Tidak bisa diubah karena VT sudah di-approve" : "Pilih konsep"}
@@ -3291,16 +3298,11 @@ export default function CampaignVideoPage({
                                             )}
                                             {[...masterConcepts]
                                               .sort((a: any, b: any) => (Number(a.no_konsep) || 0) - (Number(b.no_konsep) || 0))
-                                              .map((c: any) => {
-                                                const sku = skus.find((s: any) => s.id === c.sku_id);
-                                                const productLabel = sku?.nama_produk || c.skus?.nama_produk || 'Semua Produk';
-                                                const optionLabel = `No. ${c.no_konsep} - ${productLabel} - ${c.judul_konsep || 'Tanpa Judul'}`;
-                                                return (
-                                                  <option key={c.id || c.no_konsep} value={String(c.no_konsep)}>
-                                                    {optionLabel}
+                                              .map((c: any) => (
+                                                  <option key={c.id || c.no_konsep} value={getConceptOptionValue(c)}>
+                                                    {getConceptOptionLabel(c, skus)}
                                                   </option>
-                                                );
-                                              })}
+                                              ))}
                                           </select>
                                         </div>
 
@@ -3530,8 +3532,8 @@ export default function CampaignVideoPage({
                 ) : (
                   visibleVideosData.map(v => {
                     const warningShortLink = v.link_video?.includes('vt.tiktok.com');
-                    const conceptNum = parseInt(v.concept);
-                    const matchedConcept = !isNaN(conceptNum) ? masterConcepts.find((c: any) => c.no_konsep === conceptNum) : null;
+                    const matchedConcept = resolveMasterConcept(v.concept, masterConcepts, v.sku_id);
+                    const conceptSelectVal = getConceptSelectValue(v.concept, masterConcepts, v.sku_id);
                     const isConceptError = v.concept && !matchedConcept && masterConcepts.length > 0;
                     return (
                     <tr key={v.id} className="border-b border-slate-100 hover:bg-slate-50/50">
@@ -3569,7 +3571,7 @@ export default function CampaignVideoPage({
                                         ? 'border-indigo-200 bg-indigo-50/50 text-slate-800 focus:border-indigo-400 focus:ring-indigo-400' 
                                         : 'border-slate-200 bg-white text-slate-600 focus:border-slate-400'
                                   }`}
-                                  value={v.concept || ''}
+                                  value={conceptSelectVal}
                                   onChange={(e) => handleVideoChange(v.ccId, v.urutan, 'concept', e.target.value)}
                                   disabled={!hasAccess || v.vt_approval === 'approved'}
                                   title={v.vt_approval === 'approved' ? "Tidak bisa diubah karena VT sudah di-approve" : "Pilih konsep"}
@@ -3582,16 +3584,11 @@ export default function CampaignVideoPage({
                                   )}
                                   {[...masterConcepts]
                                     .sort((a: any, b: any) => (Number(a.no_konsep) || 0) - (Number(b.no_konsep) || 0))
-                                    .map((c: any) => {
-                                      const sku = skus.find((s: any) => s.id === c.sku_id);
-                                      const productLabel = sku?.nama_produk || c.skus?.nama_produk || 'Semua Produk';
-                                      const optionLabel = `No. ${c.no_konsep} - ${productLabel} - ${c.judul_konsep || 'Tanpa Judul'}`;
-                                      return (
-                                        <option key={c.id || c.no_konsep} value={String(c.no_konsep)}>
-                                          {optionLabel}
+                                    .map((c: any) => (
+                                        <option key={c.id || c.no_konsep} value={getConceptOptionValue(c)}>
+                                          {getConceptOptionLabel(c, skus)}
                                         </option>
-                                      );
-                                    })}
+                                    ))}
                                 </select>
                               </div>
 
@@ -4241,8 +4238,8 @@ export default function CampaignVideoPage({
                   ) : (
                     visibleDraftsData.map((v) => {
                       const hasDriveDraft = Boolean(v.link_draft && extractGDriveId(v.link_draft));
-                      const conceptNum = parseInt(v.concept);
-                      const matchedConcept = !isNaN(conceptNum) ? masterConcepts.find((c: any) => c.no_konsep === conceptNum) : null;
+                      const matchedConcept = resolveMasterConcept(v.concept, masterConcepts, v.sku_id);
+                      const conceptSelectVal = getConceptSelectValue(v.concept, masterConcepts, v.sku_id);
                       const isConceptError = v.concept && !matchedConcept && masterConcepts.length > 0;
                       const gdriveId = extractGDriveId(v.link_draft);
 
@@ -4311,10 +4308,10 @@ export default function CampaignVideoPage({
                                             ? 'border-indigo-200 bg-indigo-50/50 text-slate-800 focus:border-indigo-400 focus:ring-indigo-400' 
                                             : 'border-slate-200 bg-white text-slate-600 focus:border-slate-400'
                                       }`}
-                                      value={v.concept || ''}
+                                      value={conceptSelectVal}
                                       onChange={(e) => {
                                         const val = e.target.value;
-                                        if (hasAccess && val !== (v.concept || '')) {
+                                        if (hasAccess && val !== conceptSelectVal) {
                                           handleUpdateSingleVideoField(v.ccId, v, { 
                                             concept: val,
                                             concept_updated_at: new Date().toISOString(),
@@ -4332,16 +4329,11 @@ export default function CampaignVideoPage({
                                       )}
                                       {[...masterConcepts]
                                         .sort((a: any, b: any) => (Number(a.no_konsep) || 0) - (Number(b.no_konsep) || 0))
-                                        .map((c: any) => {
-                                          const sku = skus.find((s: any) => s.id === c.sku_id);
-                                          const productLabel = sku?.nama_produk || c.skus?.nama_produk || 'Semua Produk';
-                                          const optionLabel = `No. ${c.no_konsep} - ${productLabel} - ${c.judul_konsep || 'Tanpa Judul'}`;
-                                          return (
-                                            <option key={c.id || c.no_konsep} value={String(c.no_konsep)}>
-                                              {optionLabel}
+                                        .map((c: any) => (
+                                            <option key={c.id || c.no_konsep} value={getConceptOptionValue(c)}>
+                                              {getConceptOptionLabel(c, skus)}
                                             </option>
-                                          );
-                                        })}
+                                        ))}
                                     </select>
                                   </div>
 
