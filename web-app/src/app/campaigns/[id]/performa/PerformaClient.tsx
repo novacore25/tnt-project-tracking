@@ -2049,12 +2049,13 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
             ) : (
               winningConcepts.map((item: any, idx: number) => {
                 const cNo = item.concept?.no_konsep || idx + 1;
-                const isExpanded = !!expandedConcepts[cNo];
+                const conceptKey = item.concept?.id || cNo;
+                const isExpanded = !!expandedConcepts[conceptKey];
 
                 return (
                   <div key={item.concept?.id || `${cNo}_${idx}`} className="border border-line rounded-xl overflow-hidden hover:border-slate-300 transition-colors bg-white">
                     <div 
-                      onClick={() => toggleConceptExpand(item.concept?.id || cNo)}
+                      onClick={() => toggleConceptExpand(conceptKey)}
                       className="p-3.5 bg-slate-50/70 hover:bg-slate-100/60 transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
                       <div className="flex items-start sm:items-center gap-2.5 min-w-0">
