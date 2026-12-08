@@ -90,6 +90,150 @@ function getCreatorChannelBadge(r: StagingCreatorRecord): {
   return null;
 }
 
+function RangeSliderBox({
+  title,
+  accentClass,
+  barColorClass,
+  minVal,
+  maxVal,
+  sliderCeiling,
+  scaleOptions,
+  currentScale,
+  onScaleChange,
+  onChange,
+  onReset,
+  formatVal,
+}: {
+  title: string;
+  accentClass: string;
+  barColorClass: string;
+  minVal: number;
+  maxVal: number | null;
+  sliderCeiling: number;
+  scaleOptions: Array<{ label: string; value: number }>;
+  currentScale: number;
+  onScaleChange: (val: number) => void;
+  onChange: (nextMin: number, nextMax: number | null) => void;
+  onReset: () => void;
+  formatVal: (v: number) => string;
+}) {
+  const safeCeiling = Math.max(10_000, Math.ceil(sliderCeiling / 1000) * 1000);
+  const clampedMin = Math.min(Math.max(0, minVal), safeCeiling);
+  const effectiveMax = maxVal === null ? safeCeiling : Math.min(Math.max(clampedMin, maxVal), safeCeiling);
+  const minPct = Math.min(100, Math.round((clampedMin / safeCeiling) * 1000) / 10);
+  const maxPct = Math.min(100, Math.round((effectiveMax / safeCeiling) * 1000) / 10);
+  const isActive = minVal > 0 || maxVal !== null;
+
+  return (
+    <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className={`text-xs font-bold ${accentClass}`}>{title}</span>
+        <div className="flex items-center gap-1.5">
+          <select
+            value={currentScale}
+            onChange={(e) => onScaleChange(Number(e.target.value))}
+            className="text-[11px] px-1.5 py-0.5 rounded border border-slate-200 bg-white text-slate-600"
+            title="Ubah batas maksimum slider"
+          >
+            {scaleOptions.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                Skala: {opt.label}
+              </option>
+            ))}
+          </select>
+          {isActive && (
+            <button
+              type="button"
+              onClick={onReset}
+              className="text-[11px] font-semibold text-rose-600 hover:underline"
+            >
+              Reset
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between text-[11px] text-slate-700 font-semibold">
+        <span>Min: {formatVal(minVal)}</span>
+        <span>Max: {maxVal === null ? 'Tanpa Batas' : formatVal(maxVal)}</span>
+      </div>
+
+      {/* Dual Range Slider (step 1.000) */}
+      <div className="relative h-5 flex items-center select-none">
+        <div className="w-full h-1.5 bg-slate-200 rounded-full relative">
+          <div
+            className={`absolute h-1.5 rounded-full ${barColorClass}`}
+            style={{ left: `${minPct}%`, right: `${Math.max(0, 100 - maxPct)}%` }}
+          />
+        </div>
+        <input
+          type="range"
+          min={0}
+          max={safeCeiling}
+          step={1000}
+          value={clampedMin}
+          onChange={(e) => {
+            const nextMin = Number(e.target.value);
+            const upper = maxVal === null ? safeCeiling : maxVal;
+            onChange(Math.min(nextMin, Math.max(0, upper - 1000)), maxVal);
+          }}
+          className="absolute inset-0 w-full appearance-none bg-transparent pointer-events-none [&::-webkit-slider-thumb]:pointer-events-auto [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-slate-700 [&::-webkit-slider-thumb]:shadow cursor-pointer [&::-moz-range-thumb]:pointer-events-auto [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-white [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-slate-700"
+          aria-label={`${title} minimum`}
+        />
+        <input
+          type="range"
+          min={0}
+          max={safeCeiling}
+          step={1000}
+          value={effectiveMax}
+          onChange={(e) => {
+            const nextMax = Number(e.target.value);
+            if (nextMax >= safeCeiling) {
+              onChange(minVal, null);
+            } else {
+              onChange(minVal, Math.max(nextMax, clampedMin + 1000));
+            }
+          }}
+          className="absolute inset-0 w-full appearance-none bg-transparent pointer-events-none [&::-webkit-slider-thumb]:pointer-events-auto [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-indigo-600 [&::-webkit-slider-thumb]:shadow cursor-pointer [&::-moz-range-thumb]:pointer-events-auto [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-white [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-indigo-600"
+          aria-label={`${title} maksimum`}
+        />
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 pt-0.5">
+        <input
+          type="number"
+          min={0}
+          step={1000}
+          value={minVal || ''}
+          placeholder="Min (0)"
+          onChange={(e) => {
+            const v = Math.max(0, Math.round(Number(e.target.value) || 0));
+            onChange(v, maxVal !== null && v > maxVal ? v : maxVal);
+          }}
+          className="w-full px-2 py-1 text-[11px] bg-white border border-slate-200 rounded-md"
+        />
+        <input
+          type="number"
+          min={0}
+          step={1000}
+          value={maxVal ?? ''}
+          placeholder="Max (Semua)"
+          onChange={(e) => {
+            const raw = e.target.value.trim();
+            if (!raw) {
+              onChange(minVal, null);
+            } else {
+              const v = Math.max(minVal, Math.round(Number(raw) || 0));
+              onChange(minVal, v);
+            }
+          }}
+          className="w-full px-2 py-1 text-[11px] bg-white border border-slate-200 rounded-md"
+        />
+      </div>
+    </div>
+  );
+}
+
 export default function StagingCreatorPage() {
   const { campaigns } = useDatabaseStore();
   const [rows, setRows] = useState<StagingCreatorRecord[]>([]);
@@ -110,6 +254,12 @@ export default function StagingCreatorPage() {
   });
   const [distinctNiches, setDistinctNiches] = useState<string[]>([]);
   const [distinctCampaignTags, setDistinctCampaignTags] = useState<string[]>([]);
+  const [distinctLevels, setDistinctLevels] = useState<number[]>([1, 2, 3, 4, 5, 6, 7, 8]);
+  const [bounds, setBounds] = useState<{ maxFollowers: number; maxGmvLive: number; maxGmvVideo: number }>({
+    maxFollowers: 1_000_000,
+    maxGmvLive: 50_000_000,
+    maxGmvVideo: 50_000_000,
+  });
   const [knownBook, setKnownBook] = useState<{
     stagingCount: number;
     totalKnown: number;
@@ -129,7 +279,46 @@ export default function StagingCreatorPage() {
   const [filterGmvStatus, setFilterGmvStatus] = useState('');
   const [filterStatusStaging, setFilterStatusStaging] = useState('all');
   const [filterChannel, setFilterChannel] = useState('');
+  const [filterLevels, setFilterLevels] = useState<number[]>([]);
+  const [minFollowers, setMinFollowers] = useState<number>(0);
+  const [maxFollowers, setMaxFollowers] = useState<number | null>(null);
+  const [followersScale, setFollowersScale] = useState<number>(1_000_000);
+  const [minGmvLive, setMinGmvLive] = useState<number>(0);
+  const [maxGmvLive, setMaxGmvLive] = useState<number | null>(null);
+  const [gmvLiveScale, setGmvLiveScale] = useState<number>(50_000_000);
+  const [minGmvVideo, setMinGmvVideo] = useState<number>(0);
+  const [maxGmvVideo, setMaxGmvVideo] = useState<number | null>(null);
+  const [gmvVideoScale, setGmvVideoScale] = useState<number>(50_000_000);
+  const [debouncedRanges, setDebouncedRanges] = useState<{
+    minFollowers: number;
+    maxFollowers: number | null;
+    minGmvLive: number;
+    maxGmvLive: number | null;
+    minGmvVideo: number;
+    maxGmvVideo: number | null;
+  }>({
+    minFollowers: 0,
+    maxFollowers: null,
+    minGmvLive: 0,
+    maxGmvLive: null,
+    minGmvVideo: 0,
+    maxGmvVideo: null,
+  });
   const [sortBy, setSortBy] = useState('scraped_at_desc');
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedRanges({
+        minFollowers,
+        maxFollowers,
+        minGmvLive,
+        maxGmvLive,
+        minGmvVideo,
+        maxGmvVideo,
+      });
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [minFollowers, maxFollowers, minGmvLive, maxGmvLive, minGmvVideo, maxGmvVideo]);
 
   // Selection
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -160,13 +349,22 @@ export default function StagingCreatorPage() {
         filterGmvStatus,
         filterStatusStaging,
         filterChannel,
+        filterLevels,
+        minFollowers: debouncedRanges.minFollowers > 0 ? debouncedRanges.minFollowers : undefined,
+        maxFollowers: debouncedRanges.maxFollowers !== null ? debouncedRanges.maxFollowers : undefined,
+        minGmvLive: debouncedRanges.minGmvLive > 0 ? debouncedRanges.minGmvLive : undefined,
+        maxGmvLive: debouncedRanges.maxGmvLive !== null ? debouncedRanges.maxGmvLive : undefined,
+        minGmvVideo: debouncedRanges.minGmvVideo > 0 ? debouncedRanges.minGmvVideo : undefined,
+        maxGmvVideo: debouncedRanges.maxGmvVideo !== null ? debouncedRanges.maxGmvVideo : undefined,
         sortBy,
       });
       setRows(res.data || []);
       setTotal(res.total || 0);
       if (res.stats) setStats(res.stats);
+      if (res.bounds) setBounds(res.bounds);
       if (res.distinctNiches) setDistinctNiches(res.distinctNiches);
       if (res.distinctCampaignTags) setDistinctCampaignTags(res.distinctCampaignTags);
+      if (res.distinctLevels && res.distinctLevels.length > 0) setDistinctLevels(res.distinctLevels);
     } catch (err: unknown) {
       console.error('Gagal memuat data Staging Creator:', err);
       setBannerMessage({
@@ -176,7 +374,7 @@ export default function StagingCreatorPage() {
     } finally {
       setLoading(false);
     }
-  }, [pageNum, pageSize, search, filterCampaign, filterNiche, filterGmvStatus, filterStatusStaging, filterChannel, sortBy]);
+  }, [pageNum, pageSize, search, filterCampaign, filterNiche, filterGmvStatus, filterStatusStaging, filterChannel, filterLevels, debouncedRanges, sortBy]);
 
   const checkAndConsumeIncomingExtensionBatch = useCallback(async () => {
     try {
@@ -591,6 +789,165 @@ export default function StagingCreatorPage() {
             <option value="video_views_desc">Urut: Avg. Video Views Tertinggi</option>
             <option value="live_views_desc">Urut: Avg. LIVE Views Tertinggi</option>
           </select>
+        </div>
+
+        {/* Filter Level (Ceklis Multi-Select) & Range Sliders (Step 1.000) */}
+        <div className="pt-3 border-t border-slate-100 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-slate-600">Level Kreator:</span>
+              {distinctLevels.map((lvl) => {
+                const checked = filterLevels.includes(lvl);
+                return (
+                  <label
+                    key={lvl}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                      checked
+                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => {
+                        setFilterLevels((prev) =>
+                          prev.includes(lvl) ? prev.filter((x) => x !== lvl) : [...prev, lvl].sort((a, b) => a - b)
+                        );
+                        setPageNum(0);
+                      }}
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span>Lvl {lvl}</span>
+                  </label>
+                );
+              })}
+              {filterLevels.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterLevels([]);
+                    setPageNum(0);
+                  }}
+                  className="text-xs font-semibold text-rose-600 hover:underline ml-1"
+                >
+                  Reset Level ({filterLevels.length})
+                </button>
+              )}
+            </div>
+
+            {(filterLevels.length > 0 || minFollowers > 0 || maxFollowers !== null || minGmvLive > 0 || maxGmvLive !== null || minGmvVideo > 0 || maxGmvVideo !== null || filterChannel || filterNiche || filterCampaign || filterGmvStatus || filterStatusStaging !== 'all' || search) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setFilterCampaign('');
+                  setFilterNiche('');
+                  setFilterGmvStatus('');
+                  setFilterStatusStaging('all');
+                  setFilterChannel('');
+                  setFilterLevels([]);
+                  setMinFollowers(0);
+                  setMaxFollowers(null);
+                  setMinGmvLive(0);
+                  setMaxGmvLive(null);
+                  setMinGmvVideo(0);
+                  setMaxGmvVideo(null);
+                  setPageNum(0);
+                }}
+                className="text-xs font-semibold text-rose-600 hover:text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-lg"
+              >
+                Reset Semua Filter
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <RangeSliderBox
+              title="👥 Range Followers (step 1.000)"
+              accentClass="text-slate-800"
+              barColorClass="bg-indigo-500"
+              minVal={minFollowers}
+              maxVal={maxFollowers}
+              sliderCeiling={followersScale}
+              currentScale={followersScale}
+              scaleOptions={[
+                { label: '100rb', value: 100_000 },
+                { label: '500rb', value: 500_000 },
+                { label: '1JT', value: 1_000_000 },
+                { label: '5JT', value: 5_000_000 },
+                { label: `Max (${formatCompact(bounds.maxFollowers || 1_000_000)})`, value: Math.max(100_000, Math.ceil((bounds.maxFollowers || 1_000_000) / 1000) * 1000) },
+              ]}
+              onScaleChange={(val) => setFollowersScale(val)}
+              onChange={(nMin, nMax) => {
+                setMinFollowers(nMin);
+                setMaxFollowers(nMax);
+                setPageNum(0);
+              }}
+              onReset={() => {
+                setMinFollowers(0);
+                setMaxFollowers(null);
+                setPageNum(0);
+              }}
+              formatVal={(v) => formatCompact(v)}
+            />
+
+            <RangeSliderBox
+              title="🔴 Range GMV LIVE (step Rp 1.000)"
+              accentClass="text-rose-700"
+              barColorClass="bg-rose-500"
+              minVal={minGmvLive}
+              maxVal={maxGmvLive}
+              sliderCeiling={gmvLiveScale}
+              currentScale={gmvLiveScale}
+              scaleOptions={[
+                { label: '10JT', value: 10_000_000 },
+                { label: '50JT', value: 50_000_000 },
+                { label: '500JT', value: 500_000_000 },
+                { label: `Max (${formatCompact(bounds.maxGmvLive || 50_000_000)})`, value: Math.max(10_000_000, Math.ceil((bounds.maxGmvLive || 50_000_000) / 1000) * 1000) },
+              ]}
+              onScaleChange={(val) => setGmvLiveScale(val)}
+              onChange={(nMin, nMax) => {
+                setMinGmvLive(nMin);
+                setMaxGmvLive(nMax);
+                setPageNum(0);
+              }}
+              onReset={() => {
+                setMinGmvLive(0);
+                setMaxGmvLive(null);
+                setPageNum(0);
+              }}
+              formatVal={(v) => formatIdr(v)}
+            />
+
+            <RangeSliderBox
+              title="🎬 Range GMV Video (step Rp 1.000)"
+              accentClass="text-blue-700"
+              barColorClass="bg-blue-500"
+              minVal={minGmvVideo}
+              maxVal={maxGmvVideo}
+              sliderCeiling={gmvVideoScale}
+              currentScale={gmvVideoScale}
+              scaleOptions={[
+                { label: '10JT', value: 10_000_000 },
+                { label: '50JT', value: 50_000_000 },
+                { label: '500JT', value: 500_000_000 },
+                { label: `Max (${formatCompact(bounds.maxGmvVideo || 50_000_000)})`, value: Math.max(10_000_000, Math.ceil((bounds.maxGmvVideo || 50_000_000) / 1000) * 1000) },
+              ]}
+              onScaleChange={(val) => setGmvVideoScale(val)}
+              onChange={(nMin, nMax) => {
+                setMinGmvVideo(nMin);
+                setMaxGmvVideo(nMax);
+                setPageNum(0);
+              }}
+              onReset={() => {
+                setMinGmvVideo(0);
+                setMaxGmvVideo(null);
+                setPageNum(0);
+              }}
+              formatVal={(v) => formatIdr(v)}
+            />
+          </div>
         </div>
 
         {/* Bulk Action Toolbar */}

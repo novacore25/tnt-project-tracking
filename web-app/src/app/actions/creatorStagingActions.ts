@@ -223,6 +223,13 @@ export async function fetchStagingCreatorsAction(params: {
   filterGmvStatus?: string;
   filterStatusStaging?: string;
   filterLevel?: string;
+  filterLevels?: number[];
+  minFollowers?: number;
+  maxFollowers?: number;
+  minGmvLive?: number;
+  maxGmvLive?: number;
+  minGmvVideo?: number;
+  maxGmvVideo?: number;
   filterChannel?: string;
   sortBy?: string;
 }) {
@@ -238,6 +245,13 @@ export async function fetchStagingCreatorsAction(params: {
     filterGmvStatus = '',
     filterStatusStaging = 'all',
     filterLevel = '',
+    filterLevels = [],
+    minFollowers,
+    maxFollowers,
+    minGmvLive,
+    maxGmvLive,
+    minGmvVideo,
+    maxGmvVideo,
     filterChannel = '',
     sortBy = 'scraped_at_desc',
   } = params;
@@ -268,8 +282,32 @@ export async function fetchStagingCreatorsAction(params: {
     whereConditions.push(sql`cs.status_staging = ${filterStatusStaging}`);
   }
 
-  if (filterLevel) {
+  if (Array.isArray(filterLevels) && filterLevels.length > 0) {
+    const cleanLevels = Array.from(new Set(filterLevels.map(Number).filter(n => Number.isFinite(n) && n >= 0)));
+    if (cleanLevels.length > 0) {
+      whereConditions.push(sql`cs.level IN (${sql.join(cleanLevels.map(l => sql`${l}`), sql`, `)})`);
+    }
+  } else if (filterLevel) {
     whereConditions.push(sql`cs.level = ${Number(filterLevel)}`);
+  }
+
+  if (typeof minFollowers === 'number' && Number.isFinite(minFollowers) && minFollowers > 0) {
+    whereConditions.push(sql`COALESCE(cs.followers, 0) >= ${Math.round(minFollowers)}`);
+  }
+  if (typeof maxFollowers === 'number' && Number.isFinite(maxFollowers)) {
+    whereConditions.push(sql`COALESCE(cs.followers, 0) <= ${Math.round(maxFollowers)}`);
+  }
+  if (typeof minGmvLive === 'number' && Number.isFinite(minGmvLive) && minGmvLive > 0) {
+    whereConditions.push(sql`COALESCE(cs.gmv_30d_live, 0) >= ${Math.round(minGmvLive)}`);
+  }
+  if (typeof maxGmvLive === 'number' && Number.isFinite(maxGmvLive)) {
+    whereConditions.push(sql`COALESCE(cs.gmv_30d_live, 0) <= ${Math.round(maxGmvLive)}`);
+  }
+  if (typeof minGmvVideo === 'number' && Number.isFinite(minGmvVideo) && minGmvVideo > 0) {
+    whereConditions.push(sql`COALESCE(cs.gmv_30d_video, 0) >= ${Math.round(minGmvVideo)}`);
+  }
+  if (typeof maxGmvVideo === 'number' && Number.isFinite(maxGmvVideo)) {
+    whereConditions.push(sql`COALESCE(cs.gmv_30d_video, 0) <= ${Math.round(maxGmvVideo)}`);
   }
 
   if (filterChannel === 'hybrid') {
@@ -316,7 +354,7 @@ export async function fetchStagingCreatorsAction(params: {
   else if (sortBy === 'video_views_desc') orderClause = sql`ORDER BY cs.avg_video_views DESC NULLS LAST, cs.id DESC`;
   else if (sortBy === 'live_views_desc') orderClause = sql`ORDER BY cs.avg_live_views DESC NULLS LAST, cs.id DESC`;
 
-  const [rows, countRes, summaryRes, nichesRes, campaignTagsRes] = await Promise.all([
+  const [rows, countRes, summaryRes, nichesRes, campaignTagsRes, levelsRes] = await Promise.all([
     db.execute(sql`
       SELECT
         cs.*,
@@ -341,7 +379,10 @@ export async function fetchStagingCreatorsAction(params: {
         COUNT(*) FILTER (WHERE status_staging = 'staged')::int as total_staged,
         COUNT(*) FILTER (WHERE status_staging = 'promoted')::int as total_promoted,
         COUNT(*) FILTER (WHERE gmv_status = 'RIIL')::int as total_riil,
-        COUNT(*) FILTER (WHERE gmv_status = 'ESTIMASI')::int as total_estimasi
+        COUNT(*) FILTER (WHERE gmv_status = 'ESTIMASI')::int as total_estimasi,
+        COALESCE(MAX(followers), 0)::bigint as max_followers,
+        COALESCE(MAX(gmv_30d_live), 0)::bigint as max_gmv_live,
+        COALESCE(MAX(gmv_30d_video), 0)::bigint as max_gmv_video
       FROM creator_staging
     `),
     db.execute(sql`
@@ -356,6 +397,12 @@ export async function fetchStagingCreatorsAction(params: {
       WHERE campaign_tags IS NOT NULL AND cardinality(campaign_tags) > 0
       ORDER BY tag ASC
     `).catch(() => []),
+    db.execute(sql`
+      SELECT DISTINCT level
+      FROM creator_staging
+      WHERE level IS NOT NULL
+      ORDER BY level ASC
+    `).catch(() => []),
   ]);
 
   const countRows = countRes as unknown as Array<{ count?: number }>;
@@ -365,28 +412,43 @@ export async function fetchStagingCreatorsAction(params: {
     total_promoted: number;
     total_riil: number;
     total_estimasi: number;
+    max_followers?: string | number;
+    max_gmv_live?: string | number;
+    max_gmv_video?: string | number;
   }>;
   const nicheRows = nichesRes as unknown as Array<{ primary_niche?: string }>;
   const tagRows = (campaignTagsRes as unknown as Array<{ tag?: string }>) || [];
+  const levelRows = (levelsRes as unknown as Array<{ level?: number }>) || [];
 
   const total = countRows[0]?.count || 0;
-  const stats = summaryRows[0] || {
-    total_all: 0,
-    total_staged: 0,
-    total_promoted: 0,
-    total_riil: 0,
-    total_estimasi: 0,
+  const sumRow = summaryRows[0];
+  const stats = {
+    total_all: Number(sumRow?.total_all || 0),
+    total_staged: Number(sumRow?.total_staged || 0),
+    total_promoted: Number(sumRow?.total_promoted || 0),
+    total_riil: Number(sumRow?.total_riil || 0),
+    total_estimasi: Number(sumRow?.total_estimasi || 0),
+  };
+  const bounds = {
+    maxFollowers: Number(sumRow?.max_followers || 0),
+    maxGmvLive: Number(sumRow?.max_gmv_live || 0),
+    maxGmvVideo: Number(sumRow?.max_gmv_video || 0),
   };
   const distinctNiches = nicheRows.map((r) => r.primary_niche || '').filter(Boolean);
   const distinctCampaignTags = tagRows.map((r) => r.tag || '').filter(Boolean);
+  const distinctLevels = levelRows
+    .map((r) => Number(r.level))
+    .filter((n) => Number.isFinite(n));
 
   return {
     data: (rows as unknown as StagingCreatorRecord[]) || [],
     total,
     hasMore: offset + pageSize < total,
     stats,
+    bounds,
     distinctNiches,
     distinctCampaignTags,
+    distinctLevels,
   };
 }
 
