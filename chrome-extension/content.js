@@ -756,9 +756,13 @@
       return { email: null, no_whatsapp: null, hasTrigger: false };
     }
 
-    if (notify) notify('📞 Membuka popover Contact Info Seller Center...');
-    triggerDeepClick(iconBtns[0]);
-    simulateHumanClick(iconBtns[0]);
+    const targetBtn =
+      iconBtns.find((b) => b.querySelector('svg.alliance-icon-Phone, svg[class*="Phone"]')) ||
+      iconBtns[0];
+
+    if (notify) notify('📞 Mengklik ikon WhatsApp / Contact Info Seller Center...');
+    triggerDeepClick(targetBtn);
+    simulateHumanClick(targetBtn);
 
     let popover = null;
     const deadline = Date.now() + 2800;
@@ -2265,14 +2269,23 @@
   async function runManualSingleDetailScrape() {
     try {
       const data = await waitAndScrapeCreatorDetailPage(updateFloatingStatus);
-      const headerContact = extractHeaderContactInfo();
-      if (headerContact.email && !data.email) data.email = headerContact.email;
-      if (headerContact.no_whatsapp && !data.no_whatsapp) data.no_whatsapp = headerContact.no_whatsapp;
+      const hasSellerContactIcon = Boolean(
+        document.querySelector(CREATOR_DETAIL_SELECTORS.sellerContactIconBtn)
+      );
 
-      if (!data.no_whatsapp || !data.email) {
-        const scContact = await extractSellerCenterDetailContactInfo(updateFloatingStatus);
-        if (scContact.email && !data.email) data.email = scContact.email;
-        if (scContact.no_whatsapp && !data.no_whatsapp) data.no_whatsapp = scContact.no_whatsapp;
+      if (isSellerCenterSite() || hasSellerContactIcon) {
+        if (hasSellerContactIcon) {
+          const scContact = await extractSellerCenterDetailContactInfo(updateFloatingStatus);
+          if (scContact.email) data.email = scContact.email;
+          if (scContact.no_whatsapp) data.no_whatsapp = scContact.no_whatsapp;
+        } else {
+          data.email = null;
+          data.no_whatsapp = null;
+        }
+      } else {
+        const headerContact = extractHeaderContactInfo();
+        if (headerContact.email && !data.email) data.email = headerContact.email;
+        if (headerContact.no_whatsapp && !data.no_whatsapp) data.no_whatsapp = headerContact.no_whatsapp;
       }
 
       safeSendMessage(
@@ -2441,23 +2454,21 @@
           return;
         }
 
-        const headerContact = extractHeaderContactInfo();
-        if (headerContact.email && !scrapedData.email) scrapedData.email = headerContact.email;
-        if (headerContact.no_whatsapp && !scrapedData.no_whatsapp) scrapedData.no_whatsapp = headerContact.no_whatsapp;
-
         // MODE CEPAT SELLER CENTER:
-        // Jika ada ikon Contact Info inline di header detail (Seller Center) atau sedang di domain Seller Center,
-        // langsung klik & baca popover Contact Info tanpa membuka IM Chat Room sama sekali!
+        // Jika sedang di domain Seller Center atau ada ikon WhatsApp/Email di sebelah username,
+        // wajib klik ikon tersebut untuk membaca popover Contact Info.
+        // Jika ikonnya tidak ada di Seller Center -> berarti kreator memang tidak punya kontak (null).
         const hasSellerContactIcon = Boolean(
           document.querySelector(CREATOR_DETAIL_SELECTORS.sellerContactIconBtn)
         );
         if (isSellerCenterSite() || hasSellerContactIcon) {
           if (hasSellerContactIcon) {
             const scContact = await extractSellerCenterDetailContactInfo(updateFloatingStatus);
-            if (scContact.email && !scrapedData.email) scrapedData.email = scContact.email;
-            if (scContact.no_whatsapp && !scrapedData.no_whatsapp) {
-              scrapedData.no_whatsapp = scContact.no_whatsapp;
-            }
+            scrapedData.email = scContact.email || null;
+            scrapedData.no_whatsapp = scContact.no_whatsapp || null;
+          } else {
+            scrapedData.email = null;
+            scrapedData.no_whatsapp = null;
           }
           updateFloatingStatus(
             `⚡ Seller Center: @${scrapedData.username} selesai (WA: ${scrapedData.no_whatsapp || '-'}, Email: ${scrapedData.email || '-'}). Menyimpan...`
@@ -2469,6 +2480,10 @@
           });
           return;
         }
+
+        const headerContact = extractHeaderContactInfo();
+        if (headerContact.email && !scrapedData.email) scrapedData.email = headerContact.email;
+        if (headerContact.no_whatsapp && !scrapedData.no_whatsapp) scrapedData.no_whatsapp = headerContact.no_whatsapp;
 
         sessionStorage.setItem('tnt_pending_creator_scrape', JSON.stringify(scrapedData));
         if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
