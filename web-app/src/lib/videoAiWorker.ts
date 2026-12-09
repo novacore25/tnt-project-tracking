@@ -411,10 +411,12 @@ async function processSingleVideoRow(
   campaignId: number,
   row: any,
   ctx: CampaignAiContext,
-  mode: "sync_missing" | "reclassify"
+  mode: "sync_missing" | "reclassify",
+  onProgress?: (step: string, logLine?: string) => Promise<void>
 ): Promise<{ status: "done" | "unavailable" | "failed"; errorMessage?: string; top1ConceptVal?: string }> {
   const { concepts, skus, skuImages, model } = ctx;
   const videoId = Number(row.video_id);
+  const label = `ID ${videoId}`;
   let facts: any = null;
 
   if (mode === "reclassify" && (row.audio_transcript || row.visual_summary)) {
@@ -451,9 +453,11 @@ async function processSingleVideoRow(
 
       let tikwm: { playUrl: string; caption: string; duration: number };
       try {
+        await onProgress?.(`${label}: Mengambil link media via tikwm...`, `${label} → Fetch metadata & link video TikTok...`);
         tikwm = await fetchTikwmMedia(row.link_video);
       } catch (err: any) {
         const msg = String(err?.message || "Video tidak tersedia");
+        await onProgress?.(`${label}: Gagal (${msg})`, `${label} ✗ Unavailable: ${msg}`);
         await db.execute(sql`
           INSERT INTO video_ai_insights (video_id, campaign_id, content_uid, status, error_message, retry_count)
           VALUES (${videoId}, ${campaignId}, ${row.content_uid || null}, 'unavailable', ${msg}, 1)
@@ -463,6 +467,7 @@ async function processSingleVideoRow(
         return { status: "unavailable", errorMessage: msg };
       }
 
+      await onProgress?.(`${label}: Ekstrak frame hybrid & audio MP3 (${tikwm.duration}s)...`, `${label} → Ekstrak frame hybrid & audio MP3 (${tikwm.duration}s)...`);
       const { frames, audioBase64 } = await extractMediaAssets(videoId, tikwm.playUrl, tikwm.duration);
       const targetSku = row.sku_id ? skus.find((s) => s.id === Number(row.sku_id)) : null;
       const refSkus = targetSku ? [targetSku] : skus;
@@ -525,7 +530,15 @@ Balas HANYA JSON valid tanpa markdown:
         });
       }
 
+      await onProgress?.(
+        `${label}: Pass 1 AI membaca ${frames.length} frame + audio + cek produk...`,
+        `${label} → Pass 1 AI: analisis ${frames.length} frame + audio + verifikasi SKU...`
+      );
       facts = await call9Router([{ role: "user", content: pass1Content }], 0.1);
+      await onProgress?.(
+        `${label}: Pass 1 selesai (${facts?.audio_type || "-"}) | Hook: "${String(facts?.hook_text || "").slice(0, 60)}"`,
+        `${label} • Audio: ${facts?.audio_type || "-"} | Produk: ${facts?.product_match ? "Cocok" : "Cek"} | Hook: "${String(facts?.hook_text || "").slice(0, 80)}"`
+      );
     }
   }
 
@@ -602,6 +615,10 @@ Balas HANYA JSON valid tanpa markdown:
   ]
 }`;
 
+  await onProgress?.(
+    `${label}: Pass 2 AI menalar brief & memilih Top 3 konsep...`,
+    `${label} → Pass 2 AI: menalar fakta + brief + kalibrasi tim...`
+  );
   const pass2 = await call9Router([{ role: "user", content: pass2Prompt }], 0.1);
   const validIds = new Set(concepts.map((c) => c.id));
   const rawTop: any[] = Array.isArray(pass2?.top_concepts) ? pass2.top_concepts : [];
@@ -676,6 +693,10 @@ Balas HANYA JSON valid tanpa markdown:
 
   let top1ConceptVal: string | undefined;
   if (top1) {
+    await onProgress?.(
+      `${label}: ✓ ${top1.no_konsep}. ${top1.judul} (${top1.confidence}%) — ${String(top1.reason || "").slice(0, 90)}`,
+      `${label} ✓ Top 1: ${top1.no_konsep}. ${top1.judul} (${top1.confidence}%) — Thinking: ${top1.reason}`
+    );
     const conceptVal = `id:${top1.concept_id}`;
     const updRes = await db.execute(sql`
       UPDATE videos
@@ -847,17 +868,43 @@ async function runCampaignQueue(
           `);
 
     const queue = asRows<any>(videosRes);
+    const activityLogs: Array<{ ts: string; line: string }> = [];
+    const pushJobProgress = async (step: string, logLine?: string) => {
+      if (logLine) {
+        const ts = new Date().toLocaleTimeString("id-ID", { hour12: false, timeZone: "Asia/Jakarta" });
+        activityLogs.push({ ts, line: logLine });
+        if (activityLogs.length > 60) activityLogs.shift();
+      }
+      const logsJson = JSON.stringify(activityLogs);
+      await db.execute(sql`
+        UPDATE video_ai_jobs
+        SET current_step = ${step},
+            activity_logs = ${logsJson}::jsonb
+        WHERE id = ${jobId}
+      `);
+    };
 
-    for (const row of queue) {
+    await pushJobProgress(`Memulai antrean (${queue.length} video)...`, `Memulai Sync AI untuk ${queue.length} video (prioritas GMV tertinggi → Views tertinggi)`);
+
+    for (let idx = 0; idx < queue.length; idx++) {
+      const row = queue[idx];
       const jobCheck = await db.execute(sql`SELECT status FROM video_ai_jobs WHERE id = ${jobId}`);
       if (asRows<{ status: string }>(jobCheck)[0]?.status === "paused") {
+        await pushJobProgress("Proses dihentikan oleh pengguna.", "Job dihentikan oleh pengguna.");
         break;
       }
 
       const videoId = Number(row.video_id);
+      const prefix = `[${idx + 1}/${queue.length}]`;
       let lastErr: string | null = null;
       try {
-        const res = await processSingleVideoRow(campaignId, row, ctx, mode);
+        const res = await processSingleVideoRow(
+          campaignId,
+          row,
+          ctx,
+          mode,
+          (step, logLine) => pushJobProgress(`${prefix} ${step}`, logLine ? `${prefix} ${logLine}` : undefined)
+        );
         if (res.status === "done") {
           success++;
         } else {
@@ -867,6 +914,7 @@ async function runCampaignQueue(
       } catch (err: any) {
         const msg = String(err?.message || "Gagal analisis video");
         lastErr = msg;
+        await pushJobProgress(`${prefix} ID ${videoId} ✗ Error: ${msg}`, `${prefix} ID ${videoId} ✗ Error: ${msg}`);
         await db.execute(sql`
           INSERT INTO video_ai_insights (video_id, campaign_id, content_uid, status, error_message, retry_count)
           VALUES (${videoId}, ${campaignId}, ${row.content_uid || null}, 'failed', ${msg}, 1)

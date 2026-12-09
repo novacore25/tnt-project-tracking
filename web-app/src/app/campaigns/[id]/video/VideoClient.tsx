@@ -208,6 +208,9 @@ export default function CampaignVideoPage({
       success_count: number;
       failed_count: number;
       last_error: string | null;
+      started_at?: string | null;
+      current_step: string | null;
+      activity_logs: Array<{ ts: string; line: string }>;
     } | null;
     summary: {
       totalWithLink: number;
@@ -219,6 +222,7 @@ export default function CampaignVideoPage({
     insightsByVideoId: Record<number, VideoAiInsightRow>;
   } | null>(null);
   const [aiSyncStarting, setAiSyncStarting] = useState(false);
+  const [aiLogOpen, setAiLogOpen] = useState(false);
   const [analyzingVideoIds, setAnalyzingVideoIds] = useState<Record<number, boolean>>({});
   const wasAiRunningRef = React.useRef(false);
 
@@ -2739,18 +2743,48 @@ export default function CampaignVideoPage({
 
               {aiSyncStatus?.isRunning && aiSyncStatus.latestJob && (
                 <div className="bg-violet-50/90 border border-violet-200 rounded-lg p-3 space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-2 font-semibold text-violet-900">
-                      <Loader2 className="w-4 h-4 animate-spin text-violet-600" />
-                      <span>
-                        AI sedang menganalisis video (prioritas GMV tertinggi → Views tertinggi)...
+                  <div className="flex items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-2 font-semibold text-violet-900 min-w-0 flex-1">
+                      <Loader2 className="w-4 h-4 animate-spin text-violet-600 shrink-0" />
+                      <span className="truncate font-mono text-[11px]" title={aiSyncStatus.latestJob.current_step || ''}>
+                        {aiSyncStatus.latestJob.current_step || 'AI sedang menganalisis video (prioritas GMV tertinggi → Views tertinggi)...'}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 shrink-0">
                       <span className="font-mono text-violet-800 font-semibold">
                         {aiSyncStatus.latestJob.processed_count}/{aiSyncStatus.latestJob.total_count}
                         {' '}({aiSyncStatus.latestJob.success_count} sukses, {aiSyncStatus.latestJob.failed_count} gagal)
                       </span>
+                      {(() => {
+                        const startedMs = aiSyncStatus.latestJob.started_at ? new Date(aiSyncStatus.latestJob.started_at).getTime() : 0;
+                        const processed = aiSyncStatus.latestJob.processed_count || 0;
+                        const remaining = Math.max(0, (aiSyncStatus.latestJob.total_count || 0) - processed);
+                        if (!startedMs || isNaN(startedMs)) return null;
+                        const elapsedSec = Math.max(0, Math.floor((Date.now() - startedMs) / 1000));
+                        const fmt = (sec: number) => {
+                          const h = Math.floor(sec / 3600);
+                          const m = Math.floor((sec % 3600) / 60);
+                          const s = sec % 60;
+                          if (h > 0) return `${h}j ${m}m`;
+                          if (m > 0) return `${m}m ${s}d`;
+                          return `${s}d`;
+                        };
+                        const etaSec = processed > 0 ? Math.round((elapsedSec / processed) * remaining) : 0;
+                        return (
+                          <span className="font-mono text-[11px] text-violet-700 bg-violet-100/80 px-2 py-0.5 rounded">
+                            Berjalan: {fmt(elapsedSec)}
+                            {processed > 0 && remaining > 0 ? ` · ETA: ~${fmt(etaSec)}` : ''}
+                          </span>
+                        );
+                      })()}
+                      <button
+                        type="button"
+                        onClick={() => setAiLogOpen((prev) => !prev)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-white border border-violet-300 text-violet-800 hover:bg-violet-100 rounded-md transition-colors"
+                      >
+                        {aiLogOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                        <span>Log ({aiSyncStatus.latestJob.activity_logs?.length || 0})</span>
+                      </button>
                       <button
                         type="button"
                         onClick={async () => {
@@ -2778,6 +2812,55 @@ export default function CampaignVideoPage({
                       }}
                     />
                   </div>
+                  {aiLogOpen && (
+                    <div className="bg-slate-950 text-emerald-300 font-mono text-[11px] leading-[1.45] rounded-lg p-2.5 max-h-[205px] overflow-y-auto border border-slate-800 space-y-0.5">
+                      {(aiSyncStatus.latestJob.activity_logs?.length || 0) === 0 ? (
+                        <div className="text-slate-400 italic">Menunggu log aktivitas AI...</div>
+                      ) : (
+                        [...(aiSyncStatus.latestJob.activity_logs || [])].reverse().map((entry, idx) => (
+                          <div key={idx} className="whitespace-pre-wrap break-words">
+                            <span className="text-slate-500">[{entry.ts}]</span>{' '}
+                            <span className={entry.line.includes('✗') ? 'text-rose-400' : entry.line.includes('✓') ? 'text-emerald-300' : 'text-sky-300'}>
+                              {entry.line}
+                            </span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {!aiSyncStatus?.isRunning && aiSyncStatus?.latestJob && (aiSyncStatus.latestJob.activity_logs?.length || 0) > 0 && (
+                <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 space-y-2">
+                  <div className="flex items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-2 text-slate-700 min-w-0 flex-1">
+                      <Sparkles className="w-3.5 h-3.5 text-violet-600 shrink-0" />
+                      <span className="truncate font-mono text-[11px]" title={aiSyncStatus.latestJob.current_step || ''}>
+                        {aiSyncStatus.latestJob.current_step || `Sync AI ${aiSyncStatus.latestJob.status}: ${aiSyncStatus.latestJob.success_count} sukses, ${aiSyncStatus.latestJob.failed_count} gagal`}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAiLogOpen((prev) => !prev)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-md transition-colors shrink-0"
+                    >
+                      {aiLogOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                      <span>Log Terminal ({aiSyncStatus.latestJob.activity_logs.length})</span>
+                    </button>
+                  </div>
+                  {aiLogOpen && (
+                    <div className="bg-slate-950 text-emerald-300 font-mono text-[11px] leading-[1.45] rounded-lg p-2.5 max-h-[205px] overflow-y-auto border border-slate-800 space-y-0.5">
+                      {[...aiSyncStatus.latestJob.activity_logs].reverse().map((entry, idx) => (
+                        <div key={idx} className="whitespace-pre-wrap break-words">
+                          <span className="text-slate-500">[{entry.ts}]</span>{' '}
+                          <span className={entry.line.includes('✗') ? 'text-rose-400' : entry.line.includes('✓') ? 'text-emerald-300' : 'text-sky-300'}>
+                            {entry.line}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 

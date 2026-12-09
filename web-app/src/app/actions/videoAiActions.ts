@@ -21,7 +21,7 @@ export async function getCampaignVideoAiStatusAction(campaignId: number) {
 
   const [jobRes, summaryRes, insightsRes] = await Promise.all([
     db.execute(sql`
-      SELECT id, status, total_count, processed_count, success_count, failed_count, last_error, started_at, finished_at
+      SELECT id, status, total_count, processed_count, success_count, failed_count, last_error, current_step, activity_logs, started_at, finished_at
       FROM video_ai_jobs
       WHERE campaign_id = ${campaignId}
       ORDER BY started_at DESC
@@ -114,6 +114,19 @@ export async function getCampaignVideoAiStatusAction(campaignId: number) {
           success_count: Number(latestJob.success_count || 0),
           failed_count: Number(latestJob.failed_count || 0),
           last_error: latestJob.last_error || null,
+          started_at: latestJob.started_at ? new Date(latestJob.started_at).toISOString() : null,
+          current_step: latestJob.current_step ? String(latestJob.current_step) : null,
+          activity_logs: Array.isArray(latestJob.activity_logs)
+            ? latestJob.activity_logs
+            : typeof latestJob.activity_logs === "string"
+              ? (() => {
+                  try {
+                    return JSON.parse(latestJob.activity_logs);
+                  } catch {
+                    return [];
+                  }
+                })()
+              : [],
         }
       : null,
     summary: {
