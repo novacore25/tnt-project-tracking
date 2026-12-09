@@ -30,6 +30,13 @@ import {
   bulkInsertVideosAction,
   updateExistingVideosScrapedMetricsAction
 } from "@/app/actions/campaignPageActions";
+import {
+  getCampaignVideoAiStatusAction,
+  startCampaignVideoAiSyncAction,
+  pauseCampaignVideoAiSyncAction,
+  recordHumanConceptOverrideAction,
+} from "@/app/actions/videoAiActions";
+import type { VideoAiInsightRow } from "@/lib/videoAiWorker";
 import * as XLSX from "xlsx";
 
 const extractGDriveId = (url: string) => {
@@ -190,6 +197,56 @@ export default function CampaignVideoPage({
     }
   }, [campaignId]);
   const [isLoading, setIsLoading] = useState(false);
+  const [aiSyncStatus, setAiSyncStatus] = useState<{
+    isRunning: boolean;
+    latestJob: {
+      id: number;
+      status: string;
+      total_count: number;
+      processed_count: number;
+      success_count: number;
+      failed_count: number;
+      last_error: string | null;
+    } | null;
+    summary: {
+      totalWithLink: number;
+      analyzedCount: number;
+      failedCount: number;
+      pendingCount: number;
+      mismatchCount: number;
+    };
+    insightsByVideoId: Record<number, VideoAiInsightRow>;
+  } | null>(null);
+  const [aiSyncStarting, setAiSyncStarting] = useState(false);
+  const wasAiRunningRef = React.useRef(false);
+
+  const loadAiSyncStatus = React.useCallback(async () => {
+    if (!campaignId || isNaN(campaignId)) return;
+    try {
+      const res = await getCampaignVideoAiStatusAction(campaignId);
+      setAiSyncStatus(res);
+      if (wasAiRunningRef.current && !res.isRunning) {
+        const refreshed = await getInternalVideoData(campaignId, "");
+        if (refreshed?.allVideos) setLocalVideos(refreshed.allVideos);
+        if (refreshed?.listingData) setListingData(refreshed.listingData);
+      }
+      wasAiRunningRef.current = res.isRunning;
+    } catch {
+      // ignore background poll error
+    }
+  }, [campaignId]);
+
+  useEffect(() => {
+    void loadAiSyncStatus();
+  }, [loadAiSyncStatus]);
+
+  useEffect(() => {
+    if (!aiSyncStatus?.isRunning) return;
+    const timer = setInterval(() => {
+      void loadAiSyncStatus();
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [aiSyncStatus?.isRunning, loadAiSyncStatus]);
   const [expandingLinks, setExpandingLinks] = useState<Record<string, boolean>>({});
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
   const [bulkInput, setBulkInput] = useState('');
@@ -884,6 +941,11 @@ export default function CampaignVideoPage({
         console.error('Failed to update video:', res.error);
         alert('Gagal menyimpan perubahan video ke database: ' + (res.error || 'Unknown error'));
       } else if (res.data) {
+        if ('concept' in cleanFields && res.data.id) {
+          void recordHumanConceptOverrideAction(campaignId, Number(res.data.id), String(cleanFields.concept || '')).then(() => {
+            void loadAiSyncStatus();
+          });
+        }
         setLocalVideos((prev: any[]) => {
           const exists = prev.some(v => v.campaign_creator_id === ccId && v.urutan === video.urutan);
           if (exists) {
@@ -2572,12 +2634,112 @@ export default function CampaignVideoPage({
                     </button>
                   )}
                   {hasAccess && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (aiSyncStarting || aiSyncStatus?.isRunning) return;
+                        setAiSyncStarting(true);
+                        try {
+                          const r = await startCampaignVideoAiSyncAction(campaignId, 'sync_missing');
+                          if (!r.started) alert(r.message);
+                          await loadAiSyncStatus();
+                        } catch (err: any) {
+                          alert(err?.message || 'Gagal memulai Sync AI Konsep');
+                        } finally {
+                          setAiSyncStarting(false);
+                        }
+                      }}
+                      disabled={aiSyncStarting || aiSyncStatus?.isRunning || isLoading || (aiSyncStatus?.summary?.pendingCount === 0)}
+                      className="btn bg-violet-50 border border-violet-200 text-violet-800 hover:bg-violet-100 disabled:opacity-50 flex items-center gap-2 whitespace-nowrap h-fit font-semibold"
+                      title="Analisis video (visual, audio, teks layar & produk) lalu auto-fill Top 1 konsep berdasarkan prioritas GMV tertinggi lalu Views tertinggi"
+                    >
+                      {aiSyncStarting || aiSyncStatus?.isRunning ? (
+                        <Loader2 className="w-4 h-4 animate-spin text-violet-700" />
+                      ) : (
+                        <Sparkles className="w-4 h-4 text-violet-600" />
+                      )}
+                      <span>
+                        {aiSyncStatus?.isRunning
+                          ? `Sync AI (${aiSyncStatus.latestJob?.processed_count || 0}/${aiSyncStatus.latestJob?.total_count || 0})`
+                          : `Sync AI Konsep (${aiSyncStatus?.summary?.pendingCount ?? '...'})`}
+                      </span>
+                    </button>
+                  )}
+                  {hasAccess && !aiSyncStatus?.isRunning && (aiSyncStatus?.summary?.analyzedCount || 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (aiSyncStarting) return;
+                        setAiSyncStarting(true);
+                        try {
+                          const r = await startCampaignVideoAiSyncAction(campaignId, 'reclassify');
+                          if (!r.started) alert(r.message);
+                          await loadAiSyncStatus();
+                        } catch (err: any) {
+                          alert(err?.message || 'Gagal menjalankan re-klasifikasi konsep AI');
+                        } finally {
+                          setAiSyncStarting(false);
+                        }
+                      }}
+                      disabled={aiSyncStarting || isLoading}
+                      className="btn bg-white border border-violet-200 text-violet-700 hover:bg-violet-50 disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap h-fit text-xs font-semibold"
+                      title="Klasifikasi ulang Top 3 konsep memakai data transkrip & visual yang sudah tersimpan (tanpa download ulang video)"
+                    >
+                      <RotateCw className="w-3.5 h-3.5" />
+                      <span>Re-klasifikasi AI</span>
+                    </button>
+                  )}
+                  {hasAccess && (
                     <Link href={`/campaigns/${campaignId}/video/import`} className="btn btn-primary flex items-center gap-2 whitespace-nowrap h-fit">
                        <Plus className="w-4 h-4" /> Bulk Import Link
                     </Link>
                   )}
                 </div>
               </div>
+
+              {aiSyncStatus?.isRunning && aiSyncStatus.latestJob && (
+                <div className="bg-violet-50/90 border border-violet-200 rounded-lg p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 font-semibold text-violet-900">
+                      <Loader2 className="w-4 h-4 animate-spin text-violet-600" />
+                      <span>
+                        AI sedang menganalisis video (prioritas GMV tertinggi → Views tertinggi)...
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-violet-800 font-semibold">
+                        {aiSyncStatus.latestJob.processed_count}/{aiSyncStatus.latestJob.total_count}
+                        {' '}({aiSyncStatus.latestJob.success_count} sukses, {aiSyncStatus.latestJob.failed_count} gagal)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await pauseCampaignVideoAiSyncAction(campaignId);
+                          await loadAiSyncStatus();
+                        }}
+                        className="px-2.5 py-1 text-[11px] font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-md transition-colors"
+                      >
+                        Hentikan
+                      </button>
+                    </div>
+                  </div>
+                  <div className="w-full h-2 bg-violet-100 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-violet-600 transition-all duration-300"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round(
+                            ((aiSyncStatus.latestJob.processed_count || 0) /
+                              Math.max(1, aiSyncStatus.latestJob.total_count || 1)) *
+                              100
+                          )
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
 
               {isSyncingPublic && (
                 <div className="bg-cyan-50/90 border border-cyan-200 rounded-lg p-3 space-y-2">
@@ -3255,6 +3417,8 @@ export default function CampaignVideoPage({
                             const matchedConcept = resolveMasterConcept(cleanConcept, masterConcepts, resolvedCreatorSkuId);
                             const conceptSelectVal = getConceptSelectValue(cleanConcept, masterConcepts, resolvedCreatorSkuId);
                             const isConceptError = cleanConcept && !matchedConcept && masterConcepts.length > 0;
+                            const aiInsight = v.id ? aiSyncStatus?.insightsByVideoId?.[Number(v.id)] : undefined;
+                            const aiTopConcepts = aiInsight?.top_concepts || [];
 
                             return (
                               <tr key={v.urutan}>
@@ -3325,7 +3489,39 @@ export default function CampaignVideoPage({
                                       </p>
                                     )}
 
-                                    {v.concept && v.concept_updated_at && v.concept_updated_by ? (
+                                    {aiInsight?.status === 'done' && (
+                            <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                              {v.concept_updated_by === 'AI Auto-Tag' && aiInsight.ai_top1_confidence != null && (
+                                <span
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-violet-100 text-violet-800 border border-violet-200"
+                                  title={aiTopConcepts[0]?.reason || 'Dipilih otomatis oleh AI'}
+                                >
+                                  <Sparkles className="w-2.5 h-2.5" />
+                                  AI {aiInsight.ai_top1_confidence}%
+                                </span>
+                              )}
+                              {aiInsight.product_match === true && (
+                                <span
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                  title={aiInsight.visual_product_evidence || 'Produk cocok dengan SKU'}
+                                >
+                                  <ShieldCheck className="w-2.5 h-2.5" />
+                                  Produk Cocok
+                                </span>
+                              )}
+                              {aiInsight.product_match === false && (
+                                <span
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200"
+                                  title={aiInsight.visual_product_evidence || 'Produk tidak sesuai target SKU'}
+                                >
+                                  <AlertTriangle className="w-2.5 h-2.5" />
+                                  Cek Produk
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {v.concept && v.concept_updated_at && v.concept_updated_by ? (
                                       <p className="text-[10px] text-slate-400 leading-tight">
                                         Diinput pd {formatDateTimeShort(v.concept_updated_at)} <br/>
                                         Oleh: <span className="font-medium text-slate-500">{v.concept_updated_by}</span>
@@ -3535,6 +3731,8 @@ export default function CampaignVideoPage({
                     const matchedConcept = resolveMasterConcept(v.concept, masterConcepts, v.sku_id);
                     const conceptSelectVal = getConceptSelectValue(v.concept, masterConcepts, v.sku_id);
                     const isConceptError = v.concept && !matchedConcept && masterConcepts.length > 0;
+                    const aiInsight = v.id ? aiSyncStatus?.insightsByVideoId?.[Number(v.id)] : undefined;
+                    const aiTopConcepts = aiInsight?.top_concepts || [];
                     return (
                     <tr key={v.id} className="border-b border-slate-100 hover:bg-slate-50/50">
                       <td className="p-4 align-top">
@@ -3577,6 +3775,18 @@ export default function CampaignVideoPage({
                                   title={v.vt_approval === 'approved' ? "Tidak bisa diubah karena VT sudah di-approve" : "Pilih konsep"}
                                 >
                                   <option value="">- (Belum Dipilih)</option>
+                                  {aiTopConcepts.length > 0 && (
+                                    <optgroup label="Rekomendasi AI (Top 3)">
+                                      {aiTopConcepts.slice(0, 3).map((tc, idx) => (
+                                        <option
+                                          key={`ai-${tc.concept_id}`}
+                                          value={`id:${tc.concept_id}`}
+                                        >
+                                          {`[AI #${idx + 1} · ${tc.confidence}%] ${tc.no_konsep}. ${tc.judul}`}
+                                        </option>
+                                      ))}
+                                    </optgroup>
+                                  )}
                                   {v.concept && !matchedConcept && (
                                     <option value={v.concept}>
                                       [Custom] {v.concept}
@@ -3609,6 +3819,38 @@ export default function CampaignVideoPage({
                             <p className="text-[10px] text-red-500 font-medium leading-tight">
                               Konsep belum ada di master konsep campaign ini.
                             </p>
+                          )}
+
+                          {aiInsight?.status === 'done' && (
+                            <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                              {v.concept_updated_by === 'AI Auto-Tag' && aiInsight.ai_top1_confidence != null && (
+                                <span
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-violet-100 text-violet-800 border border-violet-200"
+                                  title={aiTopConcepts[0]?.reason || 'Dipilih otomatis oleh AI'}
+                                >
+                                  <Sparkles className="w-2.5 h-2.5" />
+                                  AI {aiInsight.ai_top1_confidence}%
+                                </span>
+                              )}
+                              {aiInsight.product_match === true && (
+                                <span
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                  title={aiInsight.visual_product_evidence || 'Produk cocok dengan SKU'}
+                                >
+                                  <ShieldCheck className="w-2.5 h-2.5" />
+                                  Produk Cocok
+                                </span>
+                              )}
+                              {aiInsight.product_match === false && (
+                                <span
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200"
+                                  title={aiInsight.visual_product_evidence || 'Produk tidak sesuai target SKU'}
+                                >
+                                  <AlertTriangle className="w-2.5 h-2.5" />
+                                  Cek Produk
+                                </span>
+                              )}
+                            </div>
                           )}
 
                           {v.concept && v.concept_updated_at && v.concept_updated_by ? (
@@ -4242,6 +4484,8 @@ export default function CampaignVideoPage({
                       const conceptSelectVal = getConceptSelectValue(v.concept, masterConcepts, v.sku_id);
                       const isConceptError = v.concept && !matchedConcept && masterConcepts.length > 0;
                       const gdriveId = extractGDriveId(v.link_draft);
+                      const aiInsight = v.id ? aiSyncStatus?.insightsByVideoId?.[Number(v.id)] : undefined;
+                      const aiTopConcepts = aiInsight?.top_concepts || [];
 
                       return (
                         <tr key={`${v.ccId}_${v.urutan}`} className="border-b border-slate-100 hover:bg-slate-50/60 align-top transition-colors">
@@ -4356,7 +4600,39 @@ export default function CampaignVideoPage({
                                 </p>
                               )}
 
-                              {v.concept && v.concept_updated_at && v.concept_updated_by ? (
+                              {aiInsight?.status === 'done' && (
+                            <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                              {v.concept_updated_by === 'AI Auto-Tag' && aiInsight.ai_top1_confidence != null && (
+                                <span
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-violet-100 text-violet-800 border border-violet-200"
+                                  title={aiTopConcepts[0]?.reason || 'Dipilih otomatis oleh AI'}
+                                >
+                                  <Sparkles className="w-2.5 h-2.5" />
+                                  AI {aiInsight.ai_top1_confidence}%
+                                </span>
+                              )}
+                              {aiInsight.product_match === true && (
+                                <span
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                  title={aiInsight.visual_product_evidence || 'Produk cocok dengan SKU'}
+                                >
+                                  <ShieldCheck className="w-2.5 h-2.5" />
+                                  Produk Cocok
+                                </span>
+                              )}
+                              {aiInsight.product_match === false && (
+                                <span
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200"
+                                  title={aiInsight.visual_product_evidence || 'Produk tidak sesuai target SKU'}
+                                >
+                                  <AlertTriangle className="w-2.5 h-2.5" />
+                                  Cek Produk
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {v.concept && v.concept_updated_at && v.concept_updated_by ? (
                                 <p className="text-[9px] text-slate-400 leading-tight">
                                   {formatDateTimeShort(v.concept_updated_at)} ({v.concept_updated_by})
                                 </p>
