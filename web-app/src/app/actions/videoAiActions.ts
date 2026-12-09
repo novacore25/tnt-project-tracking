@@ -6,6 +6,7 @@ import { requireCampaignAccess } from "@/lib/guards";
 import {
   isCampaignSyncRunning,
   startCampaignAiSync,
+  analyzeSingleVideoById,
   type VideoAiInsightRow,
   type TopConceptItem,
 } from "@/lib/videoAiWorker";
@@ -164,4 +165,12 @@ export async function recordHumanConceptOverrideAction(
     WHERE video_id = ${videoId} AND campaign_id = ${campaignId}
   `);
   return { ok: true };
+}
+
+export async function analyzeSingleVideoAiAction(
+  campaignId: number,
+  videoId: number
+) {
+  await requireCampaignAccess(campaignId);
+  return analyzeSingleVideoById(campaignId, videoId);
 }

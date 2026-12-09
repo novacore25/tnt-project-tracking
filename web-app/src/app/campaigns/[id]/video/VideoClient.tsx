@@ -35,6 +35,7 @@ import {
   startCampaignVideoAiSyncAction,
   pauseCampaignVideoAiSyncAction,
   recordHumanConceptOverrideAction,
+  analyzeSingleVideoAiAction,
 } from "@/app/actions/videoAiActions";
 import type { VideoAiInsightRow } from "@/lib/videoAiWorker";
 import * as XLSX from "xlsx";
@@ -218,6 +219,7 @@ export default function CampaignVideoPage({
     insightsByVideoId: Record<number, VideoAiInsightRow>;
   } | null>(null);
   const [aiSyncStarting, setAiSyncStarting] = useState(false);
+  const [analyzingVideoIds, setAnalyzingVideoIds] = useState<Record<number, boolean>>({});
   const wasAiRunningRef = React.useRef(false);
 
   const loadAiSyncStatus = React.useCallback(async () => {
@@ -247,6 +249,44 @@ export default function CampaignVideoPage({
     }, 4000);
     return () => clearInterval(timer);
   }, [aiSyncStatus?.isRunning, loadAiSyncStatus]);
+
+  const handleAnalyzeSingleVideo = React.useCallback(async (videoId: number) => {
+    if (!campaignId || !videoId) return;
+    setAnalyzingVideoIds((prev) => ({ ...prev, [videoId]: true }));
+    try {
+      const res = await analyzeSingleVideoAiAction(campaignId, videoId);
+      if (res.status !== 'done') {
+        alert(res.errorMessage || 'Video tidak tersedia untuk dianalisis.');
+      } else if (res.top1ConceptVal) {
+        setLocalVideos((prev: any[]) =>
+          prev.map((item) =>
+            Number(item.id) === videoId
+              ? {
+                  ...item,
+                  concept:
+                    !item.concept || item.concept === 'Auto-detected'
+                      ? res.top1ConceptVal
+                      : item.concept,
+                  concept_updated_by:
+                    !item.concept || item.concept === 'Auto-detected'
+                      ? 'AI Auto-Tag'
+                      : item.concept_updated_by,
+                }
+              : item
+          )
+        );
+      }
+      await loadAiSyncStatus();
+    } catch (err: any) {
+      alert(err?.message || 'Gagal menganalisis video dengan AI');
+    } finally {
+      setAnalyzingVideoIds((prev) => {
+        const next = { ...prev };
+        delete next[videoId];
+        return next;
+      });
+    }
+  }, [campaignId, loadAiSyncStatus]);
   const [expandingLinks, setExpandingLinks] = useState<Record<string, boolean>>({});
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
   const [bulkInput, setBulkInput] = useState('');
@@ -3810,6 +3850,21 @@ export default function CampaignVideoPage({
                                   title="Lihat Detail Brief Konsep"
                                 >
                                   <Info className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {hasAccess && v.id && v.link_video && (
+                                <button
+                                  type="button"
+                                  disabled={Boolean(analyzingVideoIds[Number(v.id)])}
+                                  className="p-1.5 text-violet-600 hover:text-violet-800 hover:bg-violet-50 rounded-lg border border-violet-200 hover:border-violet-300 disabled:opacity-50 transition-colors shrink-0 shadow-sm"
+                                  onClick={() => handleAnalyzeSingleVideo(Number(v.id))}
+                                  title={aiInsight?.status === 'done' ? 'Analisis ulang konsep AI untuk video ini' : 'Analisis konsep AI untuk video ini'}
+                                >
+                                  {analyzingVideoIds[Number(v.id)] ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <Sparkles className="w-3.5 h-3.5" />
+                                  )}
                                 </button>
                               )}
                             </div>

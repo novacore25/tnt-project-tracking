@@ -344,6 +344,398 @@ export async function startCampaignAiSync(
   };
 }
 
+interface CampaignAiContext {
+  concepts: Array<{
+    id: number;
+    no_konsep: number;
+    judul_konsep: string;
+    hook: string | null;
+    fitur_usp: string | null;
+    cta: string | null;
+    notes: string | null;
+    sku_id: number | null;
+  }>;
+  skus: Array<{
+    id: number;
+    product_id: string;
+    nama_produk: string;
+    image_url: string | null;
+  }>;
+  skuImages: Map<number, string>;
+  model: string;
+}
+
+async function loadCampaignAiContext(campaignId: number): Promise<CampaignAiContext> {
+  const conceptsRes = await db.execute(sql`
+    SELECT cc.id, cc.no_konsep, cc.judul_konsep, cc.hook, cc.fitur_usp, cc.cta, cc.notes, cc.sku_id
+    FROM campaign_concepts cc
+    WHERE cc.campaign_id = ${campaignId}
+    ORDER BY cc.no_konsep ASC, cc.id ASC
+  `);
+  const concepts = asRows<CampaignAiContext["concepts"][number]>(conceptsRes);
+
+  const skusRes = await db.execute(sql`
+    SELECT id, product_id, nama_produk, image_url
+    FROM skus
+    WHERE campaign_id = ${campaignId}
+    ORDER BY id ASC
+  `);
+  const skus = asRows<CampaignAiContext["skus"][number]>(skusRes);
+
+  const skuImages = new Map<number, string>();
+  for (const s of skus) {
+    if (s.image_url) {
+      const b64 = await fetchUrlAsBase64(s.image_url);
+      if (b64) skuImages.set(s.id, b64);
+    }
+  }
+
+  const { model } = getAiConfig();
+  return { concepts, skus, skuImages, model };
+}
+
+async function processSingleVideoRow(
+  campaignId: number,
+  row: any,
+  ctx: CampaignAiContext,
+  mode: "sync_missing" | "reclassify"
+): Promise<{ status: "done" | "unavailable" | "failed"; errorMessage?: string; top1ConceptVal?: string }> {
+  const { concepts, skus, skuImages, model } = ctx;
+  const videoId = Number(row.video_id);
+  let facts: any = null;
+
+  if (mode === "reclassify" && (row.audio_transcript || row.visual_summary)) {
+    facts = {
+      audio_type: row.audio_type,
+      audio_transcript: row.audio_transcript,
+      on_screen_text: row.on_screen_text,
+      hook_text: row.hook_text,
+      visual_summary: row.visual_summary,
+      detected_sku_id: row.detected_sku_id,
+      product_match: row.product_match,
+      product_match_confidence: row.product_match_confidence,
+      visual_product_evidence: row.visual_product_evidence,
+    };
+  } else {
+    if (row.content_uid) {
+      const cachedRes = await db.execute(sql`
+        SELECT audio_type, audio_transcript, on_screen_text, hook_text, visual_summary,
+               detected_sku_id, product_match, product_match_confidence, visual_product_evidence
+        FROM video_ai_insights
+        WHERE content_uid = ${row.content_uid} AND status = 'done'
+        LIMIT 1
+      `);
+      const cached = asRows<any>(cachedRes)[0];
+      if (cached) facts = cached;
+    }
+
+    if (!facts) {
+      await db.execute(sql`
+        INSERT INTO video_ai_insights (video_id, campaign_id, content_uid, status)
+        VALUES (${videoId}, ${campaignId}, ${row.content_uid || null}, 'processing')
+        ON CONFLICT (video_id) DO UPDATE SET status = 'processing', updated_at = NOW()
+      `);
+
+      let tikwm: { playUrl: string; caption: string; duration: number };
+      try {
+        tikwm = await fetchTikwmMedia(row.link_video);
+      } catch (err: any) {
+        const msg = String(err?.message || "Video tidak tersedia");
+        await db.execute(sql`
+          INSERT INTO video_ai_insights (video_id, campaign_id, content_uid, status, error_message, retry_count)
+          VALUES (${videoId}, ${campaignId}, ${row.content_uid || null}, 'unavailable', ${msg}, 1)
+          ON CONFLICT (video_id) DO UPDATE
+          SET status = 'unavailable', error_message = ${msg}, retry_count = video_ai_insights.retry_count + 1, updated_at = NOW()
+        `);
+        return { status: "unavailable", errorMessage: msg };
+      }
+
+      const { frames, audioBase64 } = await extractMediaAssets(videoId, tikwm.playUrl, tikwm.duration);
+      const targetSku = row.sku_id ? skus.find((s) => s.id === Number(row.sku_id)) : null;
+      const refSkus = targetSku ? [targetSku] : skus;
+
+      const pass1Content: any[] = [
+        {
+          type: "text",
+          text: `Kamu analis konten & produk TikTok Affiliate.
+Ekstrak fakta objektif dari video ini (audio MP3, ${frames.length} frame visual, caption) dan cocokkan produknya dengan daftar SKU resmi campaign.
+
+Daftar SKU Campaign:
+${JSON.stringify(
+  refSkus.map((s) => ({ sku_id: s.id, product_id: s.product_id, nama_produk: s.nama_produk })),
+  null,
+  2
+)}
+
+Caption TikTok: ${tikwm.caption}
+Durasi: ${tikwm.duration} detik
+
+Balas HANYA JSON valid tanpa markdown:
+{
+  "audio_type": "voiceover" | "music_only" | "mixed" | "silent",
+  "audio_transcript": "transkrip ucapan lengkap jika ada voiceover, atau deskripsi musik/lirik jika tanpa ucapan",
+  "on_screen_text": "semua teks penting yang terlihat di layar",
+  "hook_text": "hook 3-5 detik pertama (ucapan atau teks)",
+  "visual_summary": "ringkasan adegan visual 2 kalimat",
+  "detected_sku_id": <angka sku_id yang paling cocok atau null>,
+  "product_match": true | false,
+  "product_match_confidence": <0-100>,
+  "visual_product_evidence": "penjelasan produk/kemasan yang terlihat dan kecocokannya dengan SKU resmi"
+}`,
+        },
+      ];
+
+      for (const s of refSkus) {
+        const refB64 = skuImages.get(s.id);
+        if (refB64) {
+          pass1Content.push({
+            type: "text",
+            text: `Foto referensi resmi SKU ${s.id} (${s.nama_produk}):`,
+          });
+          pass1Content.push({
+            type: "image_url",
+            image_url: { url: `data:image/jpeg;base64,${refB64}` },
+          });
+        }
+      }
+
+      for (const fB64 of frames) {
+        pass1Content.push({
+          type: "image_url",
+          image_url: { url: `data:image/jpeg;base64,${fB64}` },
+        });
+      }
+      if (audioBase64) {
+        pass1Content.push({
+          type: "input_audio",
+          input_audio: { data: audioBase64, format: "mp3" },
+        });
+      }
+
+      facts = await call9Router([{ role: "user", content: pass1Content }], 0.1);
+    }
+  }
+
+  const calRes = await db.execute(sql`
+    SELECT
+      COALESCE(vai.human_concept_id,
+        CASE WHEN v.concept ~ '^id:[0-9]+$' THEN SUBSTRING(v.concept FROM 4)::int ELSE NULL END
+      ) AS final_concept_id,
+      vai.hook_text,
+      LEFT(COALESCE(vai.audio_transcript, ''), 220) AS transcript_sample,
+      LEFT(COALESCE(vai.on_screen_text, ''), 160) AS screen_sample,
+      vai.audio_type
+    FROM video_ai_insights vai
+    JOIN videos v ON v.id = vai.video_id
+    WHERE vai.campaign_id = ${campaignId}
+      AND vai.status = 'done'
+      AND (
+        vai.human_override = TRUE
+        OR (COALESCE(v.concept_updated_by, '') != 'AI Auto-Tag' AND v.concept ~ '^id:[0-9]+$')
+      )
+    ORDER BY COALESCE(vai.human_updated_at, vai.updated_at) DESC
+    LIMIT 5
+  `);
+  const calibrationExamples = asRows<any>(calRes).filter((c: any) => c.final_concept_id);
+
+  const pass2Prompt = `Kamu adalah ahli klasifikasi konsep konten TikTok Affiliate.
+Berdasarkan fakta video hasil ekstraksi di bawah ini, pilih TEPAT 3 konsep paling cocok dari Daftar Konsep Campaign (urutan ke-1 = pilihan terbaik yang wajib dipilih).
+
+Aturan penting:
+- Jika audio_type = "music_only" (tanpa voiceover), pertimbangkan kuat konsep bertipe Music + Caption kecuali ada tema visual yang jauh lebih dominan sesuai brief.
+- Perhatikan contoh koreksi/keputusan tim sebelumnya jika tersedia.
+
+Daftar Konsep Campaign:
+${JSON.stringify(
+  concepts.map((c) => ({
+    concept_id: c.id,
+    no_konsep: c.no_konsep,
+    judul: c.judul_konsep,
+    hook: c.hook,
+    fitur_usp: c.fitur_usp,
+    cta: c.cta,
+    notes: c.notes,
+  })),
+  null,
+  2
+)}
+
+${
+  calibrationExamples.length > 0
+    ? `Contoh Keputusan/Koreksi Tim Sebelumnya:\n${JSON.stringify(calibrationExamples, null, 2)}`
+    : ""
+}
+
+Fakta Video:
+${JSON.stringify(
+  {
+    audio_type: facts.audio_type,
+    hook_text: facts.hook_text,
+    on_screen_text: facts.on_screen_text,
+    audio_transcript: String(facts.audio_transcript || "").slice(0, 1000),
+    visual_summary: facts.visual_summary,
+    product_match: facts.product_match,
+  },
+  null,
+  2
+)}
+
+Balas HANYA JSON valid tanpa markdown:
+{
+  "top_concepts": [
+    {"concept_id": <int>, "no_konsep": <int>, "judul": "...", "confidence": <0-100>, "reason": "..."},
+    {"concept_id": <int>, "no_konsep": <int>, "judul": "...", "confidence": <0-100>, "reason": "..."},
+    {"concept_id": <int>, "no_konsep": <int>, "judul": "...", "confidence": <0-100>, "reason": "..."}
+  ]
+}`;
+
+  const pass2 = await call9Router([{ role: "user", content: pass2Prompt }], 0.1);
+  const validIds = new Set(concepts.map((c) => c.id));
+  const rawTop: any[] = Array.isArray(pass2?.top_concepts) ? pass2.top_concepts : [];
+  const normalizedTop: TopConceptItem[] = [];
+
+  for (const item of rawTop) {
+    const matched =
+      concepts.find((c) => c.id === Number(item?.concept_id)) ||
+      concepts.find((c) => c.no_konsep === Number(item?.no_konsep));
+    if (!matched || normalizedTop.some((x) => x.concept_id === matched.id)) continue;
+    normalizedTop.push({
+      concept_id: matched.id,
+      no_konsep: matched.no_konsep,
+      judul: matched.judul_konsep,
+      confidence: Math.max(0, Math.min(100, Math.round(Number(item?.confidence) || 0))),
+      reason: String(item?.reason || ""),
+    });
+  }
+  if (normalizedTop.length === 0 && concepts.length > 0) {
+    normalizedTop.push({
+      concept_id: concepts[0].id,
+      no_konsep: concepts[0].no_konsep,
+      judul: concepts[0].judul_konsep,
+      confidence: 50,
+      reason: "Fallback konsep pertama",
+    });
+  }
+
+  const top1 = normalizedTop[0];
+  const detectedSkuId =
+    facts.detected_sku_id && skus.some((s) => s.id === Number(facts.detected_sku_id))
+      ? Number(facts.detected_sku_id)
+      : null;
+  const topJson = JSON.stringify(normalizedTop.slice(0, 3));
+
+  await db.execute(sql`
+    INSERT INTO video_ai_insights (
+      video_id, campaign_id, content_uid, status, error_message,
+      audio_type, audio_transcript, on_screen_text, hook_text, visual_summary,
+      detected_sku_id, product_match, product_match_confidence, visual_product_evidence,
+      top_concepts, ai_top1_concept_id, ai_top1_confidence, model_used, analyzed_at, updated_at
+    )
+    VALUES (
+      ${videoId}, ${campaignId}, ${row.content_uid || null}, 'done', NULL,
+      ${facts.audio_type || null}, ${facts.audio_transcript || null}, ${facts.on_screen_text || null},
+      ${facts.hook_text || null}, ${facts.visual_summary || null},
+      ${detectedSkuId}, ${typeof facts.product_match === "boolean" ? facts.product_match : null},
+      ${facts.product_match_confidence != null ? Math.round(Number(facts.product_match_confidence)) : null},
+      ${facts.visual_product_evidence || null},
+      ${topJson}::jsonb, ${top1 && validIds.has(top1.concept_id) ? top1.concept_id : null},
+      ${top1 ? top1.confidence : null}, ${model}, NOW(), NOW()
+    )
+    ON CONFLICT (video_id) DO UPDATE SET
+      status = 'done',
+      error_message = NULL,
+      audio_type = EXCLUDED.audio_type,
+      audio_transcript = EXCLUDED.audio_transcript,
+      on_screen_text = EXCLUDED.on_screen_text,
+      hook_text = EXCLUDED.hook_text,
+      visual_summary = EXCLUDED.visual_summary,
+      detected_sku_id = EXCLUDED.detected_sku_id,
+      product_match = EXCLUDED.product_match,
+      product_match_confidence = EXCLUDED.product_match_confidence,
+      visual_product_evidence = EXCLUDED.visual_product_evidence,
+      top_concepts = EXCLUDED.top_concepts,
+      ai_top1_concept_id = EXCLUDED.ai_top1_concept_id,
+      ai_top1_confidence = EXCLUDED.ai_top1_confidence,
+      model_used = EXCLUDED.model_used,
+      analyzed_at = NOW(),
+      updated_at = NOW()
+  `);
+
+  let top1ConceptVal: string | undefined;
+  if (top1) {
+    const conceptVal = `id:${top1.concept_id}`;
+    const updRes = await db.execute(sql`
+      UPDATE videos
+      SET concept = ${conceptVal},
+          concept_updated_at = NOW(),
+          concept_updated_by = 'AI Auto-Tag'
+      WHERE id = ${videoId}
+        AND (COALESCE(TRIM(concept), '') = '' OR concept = 'Auto-detected')
+      RETURNING concept
+    `);
+    if (asRows(updRes).length > 0) {
+      top1ConceptVal = conceptVal;
+    }
+  }
+
+  return { status: "done", top1ConceptVal };
+}
+
+export async function analyzeSingleVideoById(campaignId: number, videoId: number) {
+  const ctx = await loadCampaignAiContext(campaignId);
+  if (ctx.concepts.length === 0) {
+    throw new Error("Campaign belum memiliki Master Konsep.");
+  }
+
+  const videoRes = await db.execute(sql`
+    SELECT
+      v.id AS video_id,
+      v.link_video,
+      v.content_uid,
+      v.concept,
+      v.sku_id,
+      vai.status AS insight_status,
+      vai.audio_type,
+      vai.audio_transcript,
+      vai.on_screen_text,
+      vai.hook_text,
+      vai.visual_summary,
+      vai.detected_sku_id,
+      vai.product_match,
+      vai.product_match_confidence,
+      vai.visual_product_evidence
+    FROM videos v
+    JOIN campaign_creators cr ON cr.id = v.campaign_creator_id
+    LEFT JOIN video_ai_insights vai ON vai.video_id = v.id
+    WHERE v.id = ${videoId} AND cr.campaign_id = ${campaignId}
+    LIMIT 1
+  `);
+  const row = asRows<any>(videoRes)[0];
+  if (!row) throw new Error("Video tidak ditemukan di campaign ini.");
+  if (!String(row.link_video || "").trim()) {
+    throw new Error("Video belum memiliki Link TikTok.");
+  }
+
+  const hasPass1 = row.insight_status === "done" && (row.audio_transcript || row.visual_summary);
+  try {
+    return await processSingleVideoRow(
+      campaignId,
+      row,
+      ctx,
+      hasPass1 ? "reclassify" : "sync_missing"
+    );
+  } catch (err: any) {
+    const msg = String(err?.message || "Gagal analisis video");
+    await db.execute(sql`
+      INSERT INTO video_ai_insights (video_id, campaign_id, content_uid, status, error_message, retry_count)
+      VALUES (${videoId}, ${campaignId}, ${row.content_uid || null}, 'failed', ${msg}, 1)
+      ON CONFLICT (video_id) DO UPDATE
+      SET status = 'failed', error_message = ${msg}, retry_count = video_ai_insights.retry_count + 1, updated_at = NOW()
+    `);
+    throw err;
+  }
+}
+
 async function runCampaignQueue(
   campaignId: number,
   jobId: number,
@@ -354,25 +746,8 @@ async function runCampaignQueue(
   let failed = 0;
 
   try {
-    // Load campaign concepts & SKUs once
-    const conceptsRes = await db.execute(sql`
-      SELECT cc.id, cc.no_konsep, cc.judul_konsep, cc.hook, cc.fitur_usp, cc.cta, cc.notes, cc.sku_id
-      FROM campaign_concepts cc
-      WHERE cc.campaign_id = ${campaignId}
-      ORDER BY cc.no_konsep ASC, cc.id ASC
-    `);
-    const concepts = asRows<{
-      id: number;
-      no_konsep: number;
-      judul_konsep: string;
-      hook: string | null;
-      fitur_usp: string | null;
-      cta: string | null;
-      notes: string | null;
-      sku_id: number | null;
-    }>(conceptsRes);
-
-    if (concepts.length === 0) {
+    const ctx = await loadCampaignAiContext(campaignId);
+    if (ctx.concepts.length === 0) {
       await db.execute(sql`
         UPDATE video_ai_jobs
         SET status = 'failed', last_error = 'Campaign belum memiliki Master Konsep.', finished_at = NOW()
@@ -381,29 +756,6 @@ async function runCampaignQueue(
       return;
     }
 
-    const skusRes = await db.execute(sql`
-      SELECT id, product_id, nama_produk, image_url
-      FROM skus
-      WHERE campaign_id = ${campaignId}
-      ORDER BY id ASC
-    `);
-    const skus = asRows<{
-      id: number;
-      product_id: string;
-      nama_produk: string;
-      image_url: string | null;
-    }>(skusRes);
-
-    // Preload SKU reference images (base64)
-    const skuImages = new Map<number, string>();
-    for (const s of skus) {
-      if (s.image_url) {
-        const b64 = await fetchUrlAsBase64(s.image_url);
-        if (b64) skuImages.set(s.id, b64);
-      }
-    }
-
-    // Fetch prioritized video queue: GMV > 0 DESC, then Views DESC
     const videosRes =
       mode === "reclassify"
         ? await db.execute(sql`
@@ -482,302 +834,26 @@ async function runCampaignQueue(
           `);
 
     const queue = asRows<any>(videosRes);
-    const { model } = getAiConfig();
 
     for (const row of queue) {
-      // Check if job was paused
       const jobCheck = await db.execute(sql`SELECT status FROM video_ai_jobs WHERE id = ${jobId}`);
       if (asRows<{ status: string }>(jobCheck)[0]?.status === "paused") {
         break;
       }
 
       const videoId = Number(row.video_id);
+      let lastErr: string | null = null;
       try {
-        let facts: any = null;
-
-        if (mode === "reclassify") {
-          facts = {
-            audio_type: row.audio_type,
-            audio_transcript: row.audio_transcript,
-            on_screen_text: row.on_screen_text,
-            hook_text: row.hook_text,
-            visual_summary: row.visual_summary,
-            detected_sku_id: row.detected_sku_id,
-            product_match: row.product_match,
-            product_match_confidence: row.product_match_confidence,
-            visual_product_evidence: row.visual_product_evidence,
-          };
+        const res = await processSingleVideoRow(campaignId, row, ctx, mode);
+        if (res.status === "done") {
+          success++;
         } else {
-          // Reuse cached Pass 1 facts if same content_uid was already analyzed
-          if (row.content_uid) {
-            const cachedRes = await db.execute(sql`
-              SELECT audio_type, audio_transcript, on_screen_text, hook_text, visual_summary,
-                     detected_sku_id, product_match, product_match_confidence, visual_product_evidence
-              FROM video_ai_insights
-              WHERE content_uid = ${row.content_uid} AND status = 'done'
-              LIMIT 1
-            `);
-            const cached = asRows<any>(cachedRes)[0];
-            if (cached) facts = cached;
-          }
-
-          if (!facts) {
-            await db.execute(sql`
-              INSERT INTO video_ai_insights (video_id, campaign_id, content_uid, status)
-              VALUES (${videoId}, ${campaignId}, ${row.content_uid || null}, 'processing')
-              ON CONFLICT (video_id) DO UPDATE SET status = 'processing', updated_at = NOW()
-            `);
-
-            let tikwm: { playUrl: string; caption: string; duration: number };
-            try {
-              tikwm = await fetchTikwmMedia(row.link_video);
-            } catch (err: any) {
-              const msg = String(err?.message || "Video tidak tersedia");
-              await db.execute(sql`
-                INSERT INTO video_ai_insights (video_id, campaign_id, content_uid, status, error_message, retry_count)
-                VALUES (${videoId}, ${campaignId}, ${row.content_uid || null}, 'unavailable', ${msg}, 1)
-                ON CONFLICT (video_id) DO UPDATE
-                SET status = 'unavailable', error_message = ${msg}, retry_count = video_ai_insights.retry_count + 1, updated_at = NOW()
-              `);
-              failed++;
-              processed++;
-              await db.execute(sql`
-                UPDATE video_ai_jobs
-                SET processed_count = ${processed}, failed_count = ${failed}, last_error = ${msg}
-                WHERE id = ${jobId}
-              `);
-              await new Promise((r) => setTimeout(r, 1000));
-              continue;
-            }
-
-            const { frames, audioBase64 } = await extractMediaAssets(videoId, tikwm.playUrl, tikwm.duration);
-            const targetSku = row.sku_id ? skus.find((s) => s.id === Number(row.sku_id)) : null;
-            const refSkus = targetSku ? [targetSku] : skus;
-
-            const pass1Content: any[] = [
-              {
-                type: "text",
-                text: `Kamu analis konten & produk TikTok Affiliate.
-Ekstrak fakta objektif dari video ini (audio MP3, ${frames.length} frame visual, caption) dan cocokkan produknya dengan daftar SKU resmi campaign.
-
-Daftar SKU Campaign:
-${JSON.stringify(
-  refSkus.map((s) => ({ sku_id: s.id, product_id: s.product_id, nama_produk: s.nama_produk })),
-  null,
-  2
-)}
-
-Caption TikTok: ${tikwm.caption}
-Durasi: ${tikwm.duration} detik
-
-Balas HANYA JSON valid tanpa markdown:
-{
-  "audio_type": "voiceover" | "music_only" | "mixed" | "silent",
-  "audio_transcript": "transkrip ucapan lengkap jika ada voiceover, atau deskripsi musik/lirik jika tanpa ucapan",
-  "on_screen_text": "semua teks penting yang terlihat di layar",
-  "hook_text": "hook 3-5 detik pertama (ucapan atau teks)",
-  "visual_summary": "ringkasan adegan visual 2 kalimat",
-  "detected_sku_id": <angka sku_id yang paling cocok atau null>,
-  "product_match": true | false,
-  "product_match_confidence": <0-100>,
-  "visual_product_evidence": "penjelasan produk/kemasan yang terlihat dan kecocokannya dengan SKU resmi"
-}`,
-              },
-            ];
-
-            for (const s of refSkus) {
-              const refB64 = skuImages.get(s.id);
-              if (refB64) {
-                pass1Content.push({
-                  type: "text",
-                  text: `Foto referensi resmi SKU ${s.id} (${s.nama_produk}):`,
-                });
-                pass1Content.push({
-                  type: "image_url",
-                  image_url: { url: `data:image/jpeg;base64,${refB64}` },
-                });
-              }
-            }
-
-            for (const fB64 of frames) {
-              pass1Content.push({
-                type: "image_url",
-                image_url: { url: `data:image/jpeg;base64,${fB64}` },
-              });
-            }
-            if (audioBase64) {
-              pass1Content.push({
-                type: "input_audio",
-                input_audio: { data: audioBase64, format: "mp3" },
-              });
-            }
-
-            facts = await call9Router([{ role: "user", content: pass1Content }], 0.1);
-          }
+          failed++;
+          lastErr = res.errorMessage || null;
         }
-
-        // Load up to 5 human-calibrated examples for Pass 2
-        const calRes = await db.execute(sql`
-          SELECT
-            COALESCE(vai.human_concept_id,
-              CASE WHEN v.concept ~ '^id:[0-9]+$' THEN SUBSTRING(v.concept FROM 4)::int ELSE NULL END
-            ) AS final_concept_id,
-            vai.hook_text,
-            LEFT(COALESCE(vai.audio_transcript, ''), 220) AS transcript_sample,
-            LEFT(COALESCE(vai.on_screen_text, ''), 160) AS screen_sample,
-            vai.audio_type
-          FROM video_ai_insights vai
-          JOIN videos v ON v.id = vai.video_id
-          WHERE vai.campaign_id = ${campaignId}
-            AND vai.status = 'done'
-            AND (
-              vai.human_override = TRUE
-              OR (COALESCE(v.concept_updated_by, '') != 'AI Auto-Tag' AND v.concept ~ '^id:[0-9]+$')
-            )
-          ORDER BY COALESCE(vai.human_updated_at, vai.updated_at) DESC
-          LIMIT 5
-        `);
-        const calibrationExamples = asRows<any>(calRes).filter((c: any) => c.final_concept_id);
-
-        const pass2Prompt = `Kamu adalah ahli klasifikasi konsep konten TikTok Affiliate.
-Berdasarkan fakta video hasil ekstraksi di bawah ini, pilih TEPAT 3 konsep paling cocok dari Daftar Konsep Campaign (urutan ke-1 = pilihan terbaik yang wajib dipilih).
-
-Aturan penting:
-- Jika audio_type = "music_only" (tanpa voiceover), pertimbangkan kuat konsep bertipe Music + Caption kecuali ada tema visual yang jauh lebih dominan sesuai brief.
-- Perhatikan contoh koreksi/keputusan tim sebelumnya jika tersedia.
-
-Daftar Konsep Campaign:
-${JSON.stringify(
-  concepts.map((c) => ({
-    concept_id: c.id,
-    no_konsep: c.no_konsep,
-    judul: c.judul_konsep,
-    hook: c.hook,
-    fitur_usp: c.fitur_usp,
-    cta: c.cta,
-    notes: c.notes,
-  })),
-  null,
-  2
-)}
-
-${
-  calibrationExamples.length > 0
-    ? `Contoh Keputusan/Koreksi Tim Sebelumnya:\n${JSON.stringify(calibrationExamples, null, 2)}`
-    : ""
-}
-
-Fakta Video:
-${JSON.stringify(
-  {
-    audio_type: facts.audio_type,
-    hook_text: facts.hook_text,
-    on_screen_text: facts.on_screen_text,
-    audio_transcript: String(facts.audio_transcript || "").slice(0, 1000),
-    visual_summary: facts.visual_summary,
-    product_match: facts.product_match,
-  },
-  null,
-  2
-)}
-
-Balas HANYA JSON valid tanpa markdown:
-{
-  "top_concepts": [
-    {"concept_id": <int>, "no_konsep": <int>, "judul": "...", "confidence": <0-100>, "reason": "..."},
-    {"concept_id": <int>, "no_konsep": <int>, "judul": "...", "confidence": <0-100>, "reason": "..."},
-    {"concept_id": <int>, "no_konsep": <int>, "judul": "...", "confidence": <0-100>, "reason": "..."}
-  ]
-}`;
-
-        const pass2 = await call9Router([{ role: "user", content: pass2Prompt }], 0.1);
-        const validIds = new Set(concepts.map((c) => c.id));
-        const rawTop: any[] = Array.isArray(pass2?.top_concepts) ? pass2.top_concepts : [];
-        const normalizedTop: TopConceptItem[] = [];
-
-        for (const item of rawTop) {
-          const matched =
-            concepts.find((c) => c.id === Number(item?.concept_id)) ||
-            concepts.find((c) => c.no_konsep === Number(item?.no_konsep));
-          if (!matched || normalizedTop.some((x) => x.concept_id === matched.id)) continue;
-          normalizedTop.push({
-            concept_id: matched.id,
-            no_konsep: matched.no_konsep,
-            judul: matched.judul_konsep,
-            confidence: Math.max(0, Math.min(100, Math.round(Number(item?.confidence) || 0))),
-            reason: String(item?.reason || ""),
-          });
-        }
-        if (normalizedTop.length === 0 && concepts.length > 0) {
-          normalizedTop.push({
-            concept_id: concepts[0].id,
-            no_konsep: concepts[0].no_konsep,
-            judul: concepts[0].judul_konsep,
-            confidence: 50,
-            reason: "Fallback konsep pertama",
-          });
-        }
-
-        const top1 = normalizedTop[0];
-        const detectedSkuId =
-          facts.detected_sku_id && skus.some((s) => s.id === Number(facts.detected_sku_id))
-            ? Number(facts.detected_sku_id)
-            : null;
-        const topJson = JSON.stringify(normalizedTop.slice(0, 3));
-
-        await db.execute(sql`
-          INSERT INTO video_ai_insights (
-            video_id, campaign_id, content_uid, status, error_message,
-            audio_type, audio_transcript, on_screen_text, hook_text, visual_summary,
-            detected_sku_id, product_match, product_match_confidence, visual_product_evidence,
-            top_concepts, ai_top1_concept_id, ai_top1_confidence, model_used, analyzed_at, updated_at
-          )
-          VALUES (
-            ${videoId}, ${campaignId}, ${row.content_uid || null}, 'done', NULL,
-            ${facts.audio_type || null}, ${facts.audio_transcript || null}, ${facts.on_screen_text || null},
-            ${facts.hook_text || null}, ${facts.visual_summary || null},
-            ${detectedSkuId}, ${typeof facts.product_match === "boolean" ? facts.product_match : null},
-            ${facts.product_match_confidence != null ? Math.round(Number(facts.product_match_confidence)) : null},
-            ${facts.visual_product_evidence || null},
-            ${topJson}::jsonb, ${top1 && validIds.has(top1.concept_id) ? top1.concept_id : null},
-            ${top1 ? top1.confidence : null}, ${model}, NOW(), NOW()
-          )
-          ON CONFLICT (video_id) DO UPDATE SET
-            status = 'done',
-            error_message = NULL,
-            audio_type = EXCLUDED.audio_type,
-            audio_transcript = EXCLUDED.audio_transcript,
-            on_screen_text = EXCLUDED.on_screen_text,
-            hook_text = EXCLUDED.hook_text,
-            visual_summary = EXCLUDED.visual_summary,
-            detected_sku_id = EXCLUDED.detected_sku_id,
-            product_match = EXCLUDED.product_match,
-            product_match_confidence = EXCLUDED.product_match_confidence,
-            visual_product_evidence = EXCLUDED.visual_product_evidence,
-            top_concepts = EXCLUDED.top_concepts,
-            ai_top1_concept_id = EXCLUDED.ai_top1_concept_id,
-            ai_top1_confidence = EXCLUDED.ai_top1_confidence,
-            model_used = EXCLUDED.model_used,
-            analyzed_at = NOW(),
-            updated_at = NOW()
-        `);
-
-        // Auto-fill Top 1 into videos.concept ONLY if currently empty (never overwrite manual concept!)
-        if (top1) {
-          const conceptVal = `id:${top1.concept_id}`;
-          await db.execute(sql`
-            UPDATE videos
-            SET concept = ${conceptVal},
-                concept_updated_at = NOW(),
-                concept_updated_by = 'AI Auto-Tag'
-            WHERE id = ${videoId}
-              AND (COALESCE(TRIM(concept), '') = '' OR concept = 'Auto-detected')
-          `);
-        }
-
-        success++;
       } catch (err: any) {
         const msg = String(err?.message || "Gagal analisis video");
+        lastErr = msg;
         await db.execute(sql`
           INSERT INTO video_ai_insights (video_id, campaign_id, content_uid, status, error_message, retry_count)
           VALUES (${videoId}, ${campaignId}, ${row.content_uid || null}, 'failed', ${msg}, 1)
@@ -790,7 +866,10 @@ Balas HANYA JSON valid tanpa markdown:
       processed++;
       await db.execute(sql`
         UPDATE video_ai_jobs
-        SET processed_count = ${processed}, success_count = ${success}, failed_count = ${failed}
+        SET processed_count = ${processed},
+            success_count = ${success},
+            failed_count = ${failed},
+            last_error = COALESCE(${lastErr}, last_error)
         WHERE id = ${jobId}
       `);
 
