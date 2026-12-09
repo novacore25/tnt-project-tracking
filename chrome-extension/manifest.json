@@ -11,6 +11,9 @@
   "host_permissions": [
     "https://partner.tiktokshop.com/*",
     "https://affiliate.tiktok.com/*",
+    "https://seller-id.tokopedia.com/*",
+    "https://seller-id.tiktok.com/*",
+    "https://seller.tiktok.com/*",
     "http://localhost:*/*",
     "https://campaign.tntkreatif.com/*",
     "*://*.kalodata.com/*"
@@ -23,6 +26,9 @@
       "matches": [
         "*://partner.tiktokshop.com/*",
         "*://affiliate.tiktok.com/*",
+        "*://seller-id.tokopedia.com/*",
+        "*://seller-id.tiktok.com/*",
+        "*://seller.tiktok.com/*",
         "*://campaign.tntkreatif.com/*",
         "http://localhost:*/*",
         "*://*.kalodata.com/*"

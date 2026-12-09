@@ -77,12 +77,15 @@
   // ============================================================================
   // 1. SELEKTOR DOM TERVERIFIKASI (TikTok Partner Center)
   // ============================================================================
+  const isSellerCenterSite = () =>
+    window.location.hostname.includes('seller') || window.location.hostname.includes('tokopedia.com');
+
   const FIND_CREATORS_SELECTORS = {
     scrollContainer: 'div[data-e2e="9d644e6c-6279-450c"] > div[style*="overflow: scroll"]',
     rowItem: 'div[data-e2e="e8faf26e-bf66-5abe"]',
     cardClickTarget: 'div[data-e2e="0fca897b-b18b-1087"]',
-    username: 'span[data-e2e="fbc99397-6043-1b32"]',
-    displayName: 'span[data-e2e="3b9caa65-c65a-e9dc"]',
+    username: 'span[data-e2e="fbc99397-6043-1b32"], span[data-e2e="fbc99397-6043-1b37"]',
+    displayName: 'span[data-e2e="3b9caa65-c65a-e9dc"], span[data-e2e="3b9caa65-c65a-e9df"]',
     levelBadge: 'div[data-e2e="190b477a-d59c-ce17"]',
   };
 
@@ -99,8 +102,12 @@
     trendsSection: '#trends_tab',
 
     metricCard: 'div[data-e2e="f6855061-9011-24ab"]',
-    metricLabel: 'span[data-e2e="61148565-2ea3-4c1b"]',
+    metricLabel: 'span[data-e2e="61148565-2ea3-4c1b"], div[data-e2e="d5094007-210b-a2ff"]',
     metricValue: '.creator_video_data_card_trigger_is_display',
+
+    sellerContactIconBtn: 'div[data-e2e="0af7a642-88d7-376d"] div[data-e2e="f9158724-e9b3-bca4"]',
+    sellerContactPopover: 'span[data-e2e="2ae780b6-0465-4064"], .core-popover',
+    sellerContactGotItBtn: 'button[data-e2e="d72954f9-5de0-76e2"]',
 
     chartSalesChannel: 'div[data-e2e="4ae5aa7b-adbf-5b23"]',
     chartProductCategory: 'div[data-e2e="01d39cce-708e-bf0e"]',
@@ -739,6 +746,82 @@
   }
 
   /**
+   * Ekstraksi kontak langsung di halaman Creator Details TikTok / Tokopedia Seller Center
+   * (klik ikon WhatsApp/Email di sebelah username -> baca popover "Contact info" -> tutup "Got it").
+   * Tidak perlu membuka IM Chat Room sama sekali!
+   */
+  async function extractSellerCenterDetailContactInfo(notify) {
+    const iconBtns = Array.from(document.querySelectorAll(CREATOR_DETAIL_SELECTORS.sellerContactIconBtn));
+    if (iconBtns.length === 0) {
+      return { email: null, no_whatsapp: null, hasTrigger: false };
+    }
+
+    if (notify) notify('📞 Membuka popover Contact Info Seller Center...');
+    triggerDeepClick(iconBtns[0]);
+    simulateHumanClick(iconBtns[0]);
+
+    let popover = null;
+    const deadline = Date.now() + 2800;
+    while (Date.now() < deadline) {
+      const candidates = Array.from(document.querySelectorAll(CREATOR_DETAIL_SELECTORS.sellerContactPopover));
+      const found = candidates.find((el) => {
+        const t = el.innerText || '';
+        const isLoading = el.querySelector('[data-loading="true"], .core-spin-spinning');
+        return (t.includes('Contact info') || t.includes('Whatsapp') || t.includes('Email')) && !isLoading;
+      });
+      if (found) {
+        popover = found;
+        break;
+      }
+      await sleep(160);
+    }
+
+    if (!popover) {
+      return { email: null, no_whatsapp: null, hasTrigger: true };
+    }
+
+    let no_whatsapp = null;
+    let email = null;
+
+    // 1. Baca langsung dari label + .core-typography di dalam popover
+    const rows = Array.from(popover.querySelectorAll('.flex-c'));
+    for (const row of rows) {
+      const rowText = (row.innerText || '').trim();
+      const valEl = row.querySelector('.core-typography, [data-tid="m4b_typography_paragraph"]');
+      const valText = (valEl?.textContent || '').trim();
+
+      if (/whatsapp|phone|wa/i.test(rowText) && valText) {
+        const parsedWa = normalizeIndonesianPhone(valText, true);
+        if (parsedWa) no_whatsapp = parsedWa;
+      } else if (/email/i.test(rowText) && valText && valText.includes('@')) {
+        email = valText.toLowerCase();
+      }
+    }
+
+    // 2. Fallback regex pada teks popover
+    const popText = popover.innerText || '';
+    if (!email) {
+      const m = popText.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/i);
+      if (m) email = m[1].trim().toLowerCase();
+    }
+    if (!no_whatsapp) {
+      no_whatsapp = normalizeIndonesianPhone(popText, true);
+    }
+
+    // Tutup popover dengan tombol "Got it"
+    const gotItBtn =
+      popover.querySelector(CREATOR_DETAIL_SELECTORS.sellerContactGotItBtn) ||
+      Array.from(popover.querySelectorAll('button')).find((b) =>
+        /got it|ok|tutup/i.test((b.textContent || '').trim())
+      );
+    if (gotItBtn) {
+      simulateHumanClick(gotItBtn);
+    }
+
+    return { email, no_whatsapp, hasTrigger: true };
+  }
+
+  /**
    * Mencari tombol chat (ikon speech bubble) di sebelah tombol 'Invite' / 'Undang' di header detail kreator.
    */
   function findDetailChatButton() {
@@ -1094,7 +1177,7 @@
 
   function getScrollContainer() {
     const direct = document.querySelector(FIND_CREATORS_SELECTORS.scrollContainer);
-    if (direct) return direct;
+    if (direct && direct.scrollHeight > direct.clientHeight + 50) return direct;
     const tableScroll = document.querySelector('.arco-table-body, div[class*="table-body"], .arco-table-scroll');
     if (tableScroll && tableScroll.scrollHeight > tableScroll.clientHeight + 50) return tableScroll;
     const wrapper = document.querySelector('div[data-e2e="9d644e6c-6279-450c"]');
@@ -1104,6 +1187,8 @@
         if (d.scrollHeight > d.clientHeight + 50) return d;
       }
     }
+    const sellerScroll = document.getElementById('scroll-container');
+    if (sellerScroll && sellerScroll.scrollHeight > sellerScroll.clientHeight + 50) return sellerScroll;
     return document.scrollingElement || document.documentElement;
   }
 
@@ -1463,11 +1548,12 @@
 
   function findPartnerCenterSearchInput() {
     const candidates = [
+      'input[placeholder*="Search names" i]',
       'input[placeholder*="Creator" i]',
-      'input[placeholder*="search" i]',
       'input[placeholder*="cari" i]',
       'input[placeholder*="kreator" i]',
       'input[placeholder*="username" i]',
+      'input[placeholder*="search" i]',
       '.arco-input-inner',
       'input.arco-input',
       'input[type="search"]',
@@ -1475,6 +1561,8 @@
     for (const selector of candidates) {
       const els = Array.from(document.querySelectorAll(selector));
       for (const el of els) {
+        const ph = (el.getAttribute('placeholder') || '').toLowerCase();
+        if (ph.includes('features or help')) continue;
         if (el.offsetParent !== null && !el.closest('#tnt-scraping-creator-panel')) {
           return el;
         }
@@ -2181,6 +2269,12 @@
       if (headerContact.email && !data.email) data.email = headerContact.email;
       if (headerContact.no_whatsapp && !data.no_whatsapp) data.no_whatsapp = headerContact.no_whatsapp;
 
+      if (!data.no_whatsapp || !data.email) {
+        const scContact = await extractSellerCenterDetailContactInfo(updateFloatingStatus);
+        if (scContact.email && !data.email) data.email = scContact.email;
+        if (scContact.no_whatsapp && !data.no_whatsapp) data.no_whatsapp = scContact.no_whatsapp;
+      }
+
       safeSendMessage(
         { action: 'SCRAPE_DETAIL_SUCCESS', payload: data, closeTab: false },
         () => {
@@ -2350,6 +2444,31 @@
         const headerContact = extractHeaderContactInfo();
         if (headerContact.email && !scrapedData.email) scrapedData.email = headerContact.email;
         if (headerContact.no_whatsapp && !scrapedData.no_whatsapp) scrapedData.no_whatsapp = headerContact.no_whatsapp;
+
+        // MODE CEPAT SELLER CENTER:
+        // Jika ada ikon Contact Info inline di header detail (Seller Center) atau sedang di domain Seller Center,
+        // langsung klik & baca popover Contact Info tanpa membuka IM Chat Room sama sekali!
+        const hasSellerContactIcon = Boolean(
+          document.querySelector(CREATOR_DETAIL_SELECTORS.sellerContactIconBtn)
+        );
+        if (isSellerCenterSite() || hasSellerContactIcon) {
+          if (hasSellerContactIcon) {
+            const scContact = await extractSellerCenterDetailContactInfo(updateFloatingStatus);
+            if (scContact.email && !scrapedData.email) scrapedData.email = scContact.email;
+            if (scContact.no_whatsapp && !scrapedData.no_whatsapp) {
+              scrapedData.no_whatsapp = scContact.no_whatsapp;
+            }
+          }
+          updateFloatingStatus(
+            `⚡ Seller Center: @${scrapedData.username} selesai (WA: ${scrapedData.no_whatsapp || '-'}, Email: ${scrapedData.email || '-'}). Menyimpan...`
+          );
+          safeSendMessage({
+            action: 'SCRAPE_DETAIL_SUCCESS',
+            payload: scrapedData,
+            closeTab: true,
+          });
+          return;
+        }
 
         sessionStorage.setItem('tnt_pending_creator_scrape', JSON.stringify(scrapedData));
         if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {

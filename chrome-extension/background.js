@@ -788,7 +788,17 @@ chrome.tabs.onCreated.addListener(async (tab) => {
 // Saat ekstensi di-install / di-reload di chrome://extensions, otomatis re-inject content.js
 // ke semua tab TikTok Partner Center yang sedang terbuka agar tidak terjadi "Extension context invalidated"
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.tabs.query({ url: ['*://partner.tiktokshop.com/*'] }, (tabs) => {
+  chrome.tabs.query(
+    {
+      url: [
+        '*://partner.tiktokshop.com/*',
+        '*://affiliate.tiktok.com/*',
+        '*://seller-id.tokopedia.com/*',
+        '*://seller-id.tiktok.com/*',
+        '*://seller.tiktok.com/*',
+      ],
+    },
+    (tabs) => {
     for (const tab of tabs || []) {
       if (tab.id) {
         chrome.scripting
