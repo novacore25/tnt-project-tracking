@@ -751,45 +751,64 @@
    * Tidak perlu membuka IM Chat Room sama sekali!
    */
   async function extractSellerCenterDetailContactInfo(notify) {
+    const findOpenContactPopover = () => {
+      const candidates = Array.from(document.querySelectorAll(CREATOR_DETAIL_SELECTORS.sellerContactPopover));
+      return candidates.find((el) => {
+        const t = el.innerText || '';
+        const isLoading = el.querySelector('[data-loading="true"], .core-spin-spinning');
+        return (t.includes('Contact info') || t.includes('Whatsapp') || t.includes('Email')) && !isLoading;
+      });
+    };
+
     const iconBtns = Array.from(document.querySelectorAll(CREATOR_DETAIL_SELECTORS.sellerContactIconBtn));
     if (iconBtns.length === 0) {
       return { email: null, no_whatsapp: null, hasTrigger: false };
     }
 
-    const targetBtn =
-      iconBtns.find((b) => b.querySelector('svg.alliance-icon-Phone, svg[class*="Phone"]')) ||
-      iconBtns[0];
+    let popover = findOpenContactPopover();
+    if (!popover) {
+      const targetBtn =
+        iconBtns.find((b) => b.querySelector('svg.alliance-icon-Phone, svg[class*="Phone"]')) ||
+        iconBtns[0];
 
-    if (notify) notify('📞 Mengklik ikon WhatsApp / Contact Info Seller Center...');
-    try {
-      targetBtn.scrollIntoView({ behavior: 'instant', block: 'center' });
-    } catch (_) {}
-    await sleep(180);
-
-    // Klik SATU KALI saja (jangan double click karena core-popover bersifat toggle buka/tutup!)
-    simulateHumanClick(targetBtn);
-
-    let popover = null;
-    let triedParent = false;
-    const startMs = Date.now();
-    const deadline = startMs + 3200;
-    while (Date.now() < deadline) {
-      const candidates = Array.from(document.querySelectorAll(CREATOR_DETAIL_SELECTORS.sellerContactPopover));
-      const found = candidates.find((el) => {
-        const t = el.innerText || '';
-        const isLoading = el.querySelector('[data-loading="true"], .core-spin-spinning');
-        return (t.includes('Contact info') || t.includes('Whatsapp') || t.includes('Email')) && !isLoading;
-      });
-      if (found) {
-        popover = found;
-        break;
-      }
-      if (!triedParent && Date.now() - startMs > 1000 && candidates.length === 0) {
-        triedParent = true;
-        const parentWrapper = targetBtn.closest('.inline-block') || targetBtn.parentElement;
-        if (parentWrapper) simulateHumanClick(parentWrapper);
-      }
+      if (notify) notify('📞 Mengklik ikon WhatsApp / Contact Info Seller Center...');
+      try {
+        targetBtn.scrollIntoView({ behavior: 'instant', block: 'center' });
+      } catch (_) {}
       await sleep(160);
+
+      // Klik SATU KALI saja (jangan double click karena core-popover bersifat toggle buka/tutup!)
+      targetBtn.click();
+
+      let triedFallback = false;
+      const startMs = Date.now();
+      const deadline = startMs + 3200;
+      while (Date.now() < deadline) {
+        popover = findOpenContactPopover();
+        if (popover) break;
+
+        if (!triedFallback && Date.now() - startMs > 750) {
+          triedFallback = true;
+          const fallbackTarget =
+            targetBtn.closest('div[data-e2e="0af7a642-88d7-376d"]') ||
+            targetBtn.closest('.inline-block') ||
+            targetBtn;
+          const rect = fallbackTarget.getBoundingClientRect();
+          const opts = {
+            bubbles: true,
+            cancelable: true,
+            view: window,
+            clientX: rect.left + rect.width / 2,
+            clientY: rect.top + rect.height / 2,
+          };
+          fallbackTarget.dispatchEvent(new PointerEvent('pointerdown', opts));
+          fallbackTarget.dispatchEvent(new MouseEvent('mousedown', opts));
+          fallbackTarget.dispatchEvent(new PointerEvent('pointerup', opts));
+          fallbackTarget.dispatchEvent(new MouseEvent('mouseup', opts));
+          fallbackTarget.dispatchEvent(new MouseEvent('click', opts));
+        }
+        await sleep(160);
+      }
     }
 
     if (!popover) {
