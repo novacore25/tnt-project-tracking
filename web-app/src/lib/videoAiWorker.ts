@@ -98,10 +98,10 @@ function extractJsonObject(raw: string): any {
   return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
 }
 
-async function call9Router(messages: any[], temperature = 0.1): Promise<any> {
-  const { baseUrl, apiKey, model } = getAiConfig();
+async function call9RouterWithModel(model: string, messages: any[], temperature = 0.1, timeoutMs = 45000): Promise<any> {
+  const { baseUrl, apiKey } = getAiConfig();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 90000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(`${baseUrl}/chat/completions`, {
       method: "POST",
@@ -125,6 +125,19 @@ async function call9Router(messages: any[], temperature = 0.1): Promise<any> {
     return extractJsonObject(content);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+async function call9Router(messages: any[], temperature = 0.1): Promise<any> {
+  const { model } = getAiConfig();
+  const fallbackModel = "gemini/gemini-3-flash-preview";
+  try {
+    return await call9RouterWithModel(model, messages, temperature, model === fallbackModel ? 75000 : 35000);
+  } catch (err: any) {
+    if (model !== fallbackModel) {
+      return await call9RouterWithModel(fallbackModel, messages, temperature, 75000);
+    }
+    throw err;
   }
 }
 

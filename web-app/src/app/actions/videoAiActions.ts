@@ -170,7 +170,14 @@ export async function recordHumanConceptOverrideAction(
 export async function analyzeSingleVideoAiAction(
   campaignId: number,
   videoId: number
-) {
+): Promise<{ status: "done" | "unavailable" | "failed"; errorMessage?: string; top1ConceptVal?: string }> {
   await requireCampaignAccess(campaignId);
-  return analyzeSingleVideoById(campaignId, videoId);
+  try {
+    return await analyzeSingleVideoById(campaignId, videoId);
+  } catch (err: any) {
+    return {
+      status: "failed",
+      errorMessage: String(err?.message || "Gagal menganalisis video dengan AI"),
+    };
+  }
 }
