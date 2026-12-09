@@ -761,11 +761,18 @@
       iconBtns[0];
 
     if (notify) notify('📞 Mengklik ikon WhatsApp / Contact Info Seller Center...');
-    triggerDeepClick(targetBtn);
+    try {
+      targetBtn.scrollIntoView({ behavior: 'instant', block: 'center' });
+    } catch (_) {}
+    await sleep(180);
+
+    // Klik SATU KALI saja (jangan double click karena core-popover bersifat toggle buka/tutup!)
     simulateHumanClick(targetBtn);
 
     let popover = null;
-    const deadline = Date.now() + 2800;
+    let triedParent = false;
+    const startMs = Date.now();
+    const deadline = startMs + 3200;
     while (Date.now() < deadline) {
       const candidates = Array.from(document.querySelectorAll(CREATOR_DETAIL_SELECTORS.sellerContactPopover));
       const found = candidates.find((el) => {
@@ -776,6 +783,11 @@
       if (found) {
         popover = found;
         break;
+      }
+      if (!triedParent && Date.now() - startMs > 1000 && candidates.length === 0) {
+        triedParent = true;
+        const parentWrapper = targetBtn.closest('.inline-block') || targetBtn.parentElement;
+        if (parentWrapper) simulateHumanClick(parentWrapper);
       }
       await sleep(160);
     }
