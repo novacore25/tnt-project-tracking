@@ -32,7 +32,18 @@ export async function getCampaignVideoAiStatusAction(campaignId: number) {
         COUNT(v.id) FILTER (WHERE COALESCE(TRIM(v.link_video), '') != '')::int AS total_with_link,
         COUNT(vai.id) FILTER (WHERE vai.status = 'done')::int AS analyzed_count,
         COUNT(vai.id) FILTER (WHERE vai.status IN ('unavailable', 'failed'))::int AS failed_count,
-        COUNT(vai.id) FILTER (WHERE vai.status = 'done' AND vai.product_match = FALSE)::int AS mismatch_count
+        COUNT(vai.id) FILTER (WHERE vai.status = 'done' AND vai.product_match = FALSE)::int AS mismatch_count,
+        COUNT(v.id) FILTER (
+          WHERE COALESCE(TRIM(v.link_video), '') != ''
+            AND (COALESCE(TRIM(v.concept), '') = '' OR v.concept = 'Auto-detected')
+            AND COALESCE(vai.status, 'pending') NOT IN ('done', 'unavailable')
+        )::int AS pending_empty_count,
+        COUNT(v.id) FILTER (
+          WHERE COALESCE(TRIM(v.link_video), '') != ''
+            AND COALESCE(TRIM(v.concept), '') != ''
+            AND v.concept != 'Auto-detected'
+            AND COALESCE(vai.status, 'pending') NOT IN ('done', 'unavailable')
+        )::int AS pending_filled_count
       FROM videos v
       JOIN campaign_creators cc ON cc.id = v.campaign_creator_id
       LEFT JOIN video_ai_insights vai ON vai.video_id = v.id
@@ -133,7 +144,8 @@ export async function getCampaignVideoAiStatusAction(campaignId: number) {
       totalWithLink,
       analyzedCount,
       failedCount,
-      pendingCount,
+      pendingCount: Number(s.pending_empty_count ?? pendingCount),
+      pendingFilledCount: Number(s.pending_filled_count || 0),
       mismatchCount: Number(s.mismatch_count || 0),
     },
     insightsByVideoId,
@@ -142,7 +154,7 @@ export async function getCampaignVideoAiStatusAction(campaignId: number) {
 
 export async function startCampaignVideoAiSyncAction(
   campaignId: number,
-  mode: "sync_missing" | "reclassify" = "sync_missing"
+  mode: "sync_missing" | "sync_filled" | "reclassify" = "sync_missing"
 ) {
   const { profile } = await requireCampaignAccess(campaignId);
   return startCampaignAiSync(campaignId, profile.email, mode);

@@ -282,7 +282,7 @@ async function extractMediaAssets(videoId: number, playUrl: string, duration: nu
 export async function startCampaignAiSync(
   campaignId: number,
   startedBy: string,
-  mode: "sync_missing" | "reclassify" = "sync_missing"
+  mode: "sync_missing" | "sync_filled" | "reclassify" = "sync_missing"
 ): Promise<{ started: boolean; jobId: number; totalCount: number; message: string }> {
   const running = getRunningSet();
   if (running.has(campaignId)) {
@@ -312,15 +312,28 @@ export async function startCampaignAiSync(
             AND vai.status = 'done'
             AND (vai.audio_transcript IS NOT NULL OR vai.visual_summary IS NOT NULL)
         `
-      : sql`
-          SELECT v.id
-          FROM videos v
-          JOIN campaign_creators cc ON cc.id = v.campaign_creator_id
-          LEFT JOIN video_ai_insights vai ON vai.video_id = v.id
-          WHERE cc.campaign_id = ${campaignId}
-            AND COALESCE(TRIM(v.link_video), '') != ''
-            AND COALESCE(vai.status, 'pending') NOT IN ('done', 'unavailable')
-        `;
+      : mode === "sync_filled"
+        ? sql`
+            SELECT v.id
+            FROM videos v
+            JOIN campaign_creators cc ON cc.id = v.campaign_creator_id
+            LEFT JOIN video_ai_insights vai ON vai.video_id = v.id
+            WHERE cc.campaign_id = ${campaignId}
+              AND COALESCE(TRIM(v.link_video), '') != ''
+              AND COALESCE(TRIM(v.concept), '') != ''
+              AND v.concept != 'Auto-detected'
+              AND COALESCE(vai.status, 'pending') NOT IN ('done', 'unavailable')
+          `
+        : sql`
+            SELECT v.id
+            FROM videos v
+            JOIN campaign_creators cc ON cc.id = v.campaign_creator_id
+            LEFT JOIN video_ai_insights vai ON vai.video_id = v.id
+            WHERE cc.campaign_id = ${campaignId}
+              AND COALESCE(TRIM(v.link_video), '') != ''
+              AND (COALESCE(TRIM(v.concept), '') = '' OR v.concept = 'Auto-detected')
+              AND COALESCE(vai.status, 'pending') NOT IN ('done', 'unavailable')
+          `;
 
   const countRes = await db.execute(queueSql);
   const totalCount = asRows(countRes).length;
@@ -411,7 +424,7 @@ async function processSingleVideoRow(
   campaignId: number,
   row: any,
   ctx: CampaignAiContext,
-  mode: "sync_missing" | "reclassify",
+  mode: "sync_missing" | "sync_filled" | "reclassify",
   onProgress?: (step: string, logLine?: string) => Promise<void>
 ): Promise<{ status: "done" | "unavailable" | "failed"; errorMessage?: string; top1ConceptVal?: string }> {
   const { concepts, skus, skuImages, model } = ctx;
@@ -773,7 +786,7 @@ export async function analyzeSingleVideoById(campaignId: number, videoId: number
 async function runCampaignQueue(
   campaignId: number,
   jobId: number,
-  mode: "sync_missing" | "reclassify"
+  mode: "sync_missing" | "sync_filled" | "reclassify"
 ) {
   let processed = 0;
   let success = 0;
@@ -833,39 +846,76 @@ async function runCampaignQueue(
               GREATEST(COALESCE(v.scraped_views, 0), COALESCE(ov.max_views, 0)) DESC,
               v.id ASC
           `)
-        : await db.execute(sql`
-            WITH video_gmv AS (
-              SELECT content_uid, SUM(gmv) AS total_gmv
-              FROM sales
-              WHERE campaign_id = ${campaignId} AND COALESCE(content_uid, '') != ''
-              GROUP BY content_uid
-            ),
-            video_ov AS (
-              SELECT content_uid, MAX(video_views) AS max_views
-              FROM organic_videos
-              WHERE COALESCE(content_uid, '') != ''
-              GROUP BY content_uid
-            )
-            SELECT
-              v.id AS video_id,
-              v.link_video,
-              v.content_uid,
-              v.concept,
-              v.sku_id
-            FROM videos v
-            JOIN campaign_creators cr ON cr.id = v.campaign_creator_id
-            LEFT JOIN video_ai_insights vai ON vai.video_id = v.id
-            LEFT JOIN video_gmv vg ON vg.content_uid = v.content_uid
-            LEFT JOIN video_ov ov ON ov.content_uid = v.content_uid
-            WHERE cr.campaign_id = ${campaignId}
-              AND COALESCE(TRIM(v.link_video), '') != ''
-              AND COALESCE(vai.status, 'pending') NOT IN ('done', 'unavailable')
-            ORDER BY
-              (COALESCE(vg.total_gmv, 0) > 0) DESC,
-              COALESCE(vg.total_gmv, 0) DESC,
-              GREATEST(COALESCE(v.scraped_views, 0), COALESCE(ov.max_views, 0)) DESC,
-              v.id ASC
-          `);
+        : mode === "sync_filled"
+          ? await db.execute(sql`
+              WITH video_gmv AS (
+                SELECT content_uid, SUM(gmv) AS total_gmv
+                FROM sales
+                WHERE campaign_id = ${campaignId} AND COALESCE(content_uid, '') != ''
+                GROUP BY content_uid
+              ),
+              video_ov AS (
+                SELECT content_uid, MAX(video_views) AS max_views
+                FROM organic_videos
+                WHERE COALESCE(content_uid, '') != ''
+                GROUP BY content_uid
+              )
+              SELECT
+                v.id AS video_id,
+                v.link_video,
+                v.content_uid,
+                v.concept,
+                v.sku_id
+              FROM videos v
+              JOIN campaign_creators cr ON cr.id = v.campaign_creator_id
+              LEFT JOIN video_ai_insights vai ON vai.video_id = v.id
+              LEFT JOIN video_gmv vg ON vg.content_uid = v.content_uid
+              LEFT JOIN video_ov ov ON ov.content_uid = v.content_uid
+              WHERE cr.campaign_id = ${campaignId}
+                AND COALESCE(TRIM(v.link_video), '') != ''
+                AND COALESCE(TRIM(v.concept), '') != ''
+                AND v.concept != 'Auto-detected'
+                AND COALESCE(vai.status, 'pending') NOT IN ('done', 'unavailable')
+              ORDER BY
+                (COALESCE(vg.total_gmv, 0) > 0) DESC,
+                COALESCE(vg.total_gmv, 0) DESC,
+                GREATEST(COALESCE(v.scraped_views, 0), COALESCE(ov.max_views, 0)) DESC,
+                v.id ASC
+            `)
+          : await db.execute(sql`
+              WITH video_gmv AS (
+                SELECT content_uid, SUM(gmv) AS total_gmv
+                FROM sales
+                WHERE campaign_id = ${campaignId} AND COALESCE(content_uid, '') != ''
+                GROUP BY content_uid
+              ),
+              video_ov AS (
+                SELECT content_uid, MAX(video_views) AS max_views
+                FROM organic_videos
+                WHERE COALESCE(content_uid, '') != ''
+                GROUP BY content_uid
+              )
+              SELECT
+                v.id AS video_id,
+                v.link_video,
+                v.content_uid,
+                v.concept,
+                v.sku_id
+              FROM videos v
+              JOIN campaign_creators cr ON cr.id = v.campaign_creator_id
+              LEFT JOIN video_ai_insights vai ON vai.video_id = v.id
+              LEFT JOIN video_gmv vg ON vg.content_uid = v.content_uid
+              LEFT JOIN video_ov ov ON ov.content_uid = v.content_uid
+              WHERE cr.campaign_id = ${campaignId}
+                AND COALESCE(TRIM(v.link_video), '') != ''
+                AND (COALESCE(TRIM(v.concept), '') = '' OR v.concept = 'Auto-detected')
+                AND COALESCE(vai.status, 'pending') NOT IN ('done', 'unavailable')
+              ORDER BY
+                (COALESCE(vg.total_gmv, 0) > 0) DESC,
+                COALESCE(vg.total_gmv, 0) DESC,
+                GREATEST(COALESCE(v.scraped_views, 0), COALESCE(ov.max_views, 0)) DESC,
+                v.id ASC
+            `);
 
     const queue = asRows<any>(videosRes);
     const activityLogs: Array<{ ts: string; line: string }> = [];

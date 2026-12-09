@@ -217,6 +217,7 @@ export default function CampaignVideoPage({
       analyzedCount: number;
       failedCount: number;
       pendingCount: number;
+      pendingFilledCount?: number;
       mismatchCount: number;
     };
     insightsByVideoId: Record<number, VideoAiInsightRow>;
@@ -2707,6 +2708,30 @@ export default function CampaignVideoPage({
                           ? `Sync AI (${aiSyncStatus.latestJob?.processed_count || 0}/${aiSyncStatus.latestJob?.total_count || 0})`
                           : `Sync AI Konsep (${aiSyncStatus?.summary?.pendingCount ?? '...'})`}
                       </span>
+                    </button>
+                  )}
+                  {hasAccess && !aiSyncStatus?.isRunning && (aiSyncStatus?.summary?.pendingFilledCount || 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (aiSyncStarting) return;
+                        setAiSyncStarting(true);
+                        try {
+                          const r = await startCampaignVideoAiSyncAction(campaignId, 'sync_filled');
+                          if (!r.started) alert(r.message);
+                          await loadAiSyncStatus();
+                        } catch (err: any) {
+                          alert(err?.message || 'Gagal memulai Sync AI video berkonsep');
+                        } finally {
+                          setAiSyncStarting(false);
+                        }
+                      }}
+                      disabled={aiSyncStarting || isLoading}
+                      className="btn bg-white border border-violet-200 text-violet-700 hover:bg-violet-50 disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap h-fit text-xs font-semibold"
+                      title="Opsional: Analisis video yang sudah punya konsep manual untuk melengkapi bank data transkrip & hook AI"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Sync Berkonsep ({aiSyncStatus?.summary?.pendingFilledCount})</span>
                     </button>
                   )}
                   {hasAccess && !aiSyncStatus?.isRunning && (aiSyncStatus?.summary?.analyzedCount || 0) > 0 && (
