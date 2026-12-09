@@ -708,6 +708,25 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       return;
     }
 
+    if (action === 'APPEND_DEBUG_LOG') {
+      const line = String(request.line || '').trim();
+      if (line) {
+        const storage = await getStorage(['tnt_debug_logs']);
+        const logs = Array.isArray(storage.tnt_debug_logs) ? storage.tnt_debug_logs : [];
+        logs.push(line);
+        const trimmed = logs.length > 200 ? logs.slice(logs.length - 200) : logs;
+        await setStorage({ tnt_debug_logs: trimmed });
+      }
+      sendResponse({ success: true });
+      return;
+    }
+
+    if (action === 'CLEAR_DEBUG_LOGS') {
+      await setStorage({ tnt_debug_logs: [] });
+      sendResponse({ success: true });
+      return;
+    }
+
     if (action === 'PUSH_TO_STAGING' || action === 'IMPORT_ALL') {
       const res = await pushQueueToStaging(request.payload);
       sendResponse(res);

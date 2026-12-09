@@ -74,6 +74,30 @@
     }
   }
 
+  function debugLog(step, detail = '') {
+    try {
+      const now = new Date();
+      const ts = now.toTimeString().slice(0, 8);
+      const tabRole = window.location.pathname.includes('/creator/detail')
+        ? 'DETAIL'
+        : window.location.pathname.includes('/partner/im')
+        ? 'IM'
+        : 'LIST';
+      const siteTag = window.location.hostname.includes('seller') || window.location.hostname.includes('tokopedia.com')
+        ? 'SC'
+        : 'PC';
+      const msg = `[${ts}] [${siteTag}:${tabRole}] ${step}${detail ? ' | ' + detail : ''}`;
+      console.log('[TNT-DEBUG]', msg);
+      if (isExtensionContextValid()) {
+        chrome.runtime.sendMessage({ action: 'APPEND_DEBUG_LOG', line: msg }, () => {
+          try {
+            void chrome.runtime?.lastError;
+          } catch (_) {}
+        });
+      }
+    } catch (_) {}
+  }
+
   // ============================================================================
   // 1. SELEKTOR DOM TERVERIFIKASI (TikTok Partner Center)
   // ============================================================================
@@ -761,11 +785,15 @@
     };
 
     const iconBtns = Array.from(document.querySelectorAll(CREATOR_DETAIL_SELECTORS.sellerContactIconBtn));
+    const iconSvgList = iconBtns.map((b) => b.querySelector('svg')?.getAttribute('class') || 'no-svg').join(', ');
+    debugLog('SC_CONTACT_START', `iconBtns=${iconBtns.length} (${iconSvgList})`);
     if (iconBtns.length === 0) {
+      debugLog('SC_CONTACT_NONE', 'Tidak ada ikon kontak di header detail -> null');
       return { email: null, no_whatsapp: null, hasTrigger: false };
     }
 
     let popover = findOpenContactPopover();
+    debugLog('SC_CONTACT_PRECHECK', `alreadyOpenPopover=${Boolean(popover)}`);
     if (!popover) {
       const targetBtn =
         iconBtns.find((b) => b.querySelector('svg.alliance-icon-Phone, svg[class*="Phone"]')) ||
@@ -777,6 +805,12 @@
       } catch (_) {}
       await sleep(160);
 
+      const rectBefore = targetBtn.getBoundingClientRect();
+      debugLog(
+        'SC_CONTACT_CLICK',
+        `tag=${targetBtn.tagName} data-e2e=${targetBtn.getAttribute('data-e2e')} rect=${Math.round(rectBefore.left)},${Math.round(rectBefore.top)} (${Math.round(rectBefore.width)}x${Math.round(rectBefore.height)})`
+      );
+
       // Klik SATU KALI saja (jangan double click karena core-popover bersifat toggle buka/tutup!)
       targetBtn.click();
 
@@ -785,7 +819,10 @@
       const deadline = startMs + 3200;
       while (Date.now() < deadline) {
         popover = findOpenContactPopover();
-        if (popover) break;
+        if (popover) {
+          debugLog('SC_CONTACT_POPOVER_OPEN', `elapsed=${Date.now() - startMs}ms`);
+          break;
+        }
 
         if (!triedFallback && Date.now() - startMs > 750) {
           triedFallback = true;
@@ -794,6 +831,10 @@
             targetBtn.closest('.inline-block') ||
             targetBtn;
           const rect = fallbackTarget.getBoundingClientRect();
+          debugLog(
+            'SC_CONTACT_FALLBACK_POINTER',
+            `fallbackTag=${fallbackTarget.tagName} cls=${fallbackTarget.className} rect=${Math.round(rect.left)},${Math.round(rect.top)}`
+          );
           const opts = {
             bubbles: true,
             cancelable: true,
@@ -812,6 +853,10 @@
     }
 
     if (!popover) {
+      const anyPopovers = Array.from(document.querySelectorAll('.core-popover, [role="tooltip"]')).map((el) =>
+        (el.innerText || '').replace(/\s+/g, ' ').slice(0, 80)
+      );
+      debugLog('SC_CONTACT_TIMEOUT', `Popover tidak muncul! tooltipsInDom=${JSON.stringify(anyPopovers)}`);
       return { email: null, no_whatsapp: null, hasTrigger: true };
     }
 
@@ -843,6 +888,8 @@
       no_whatsapp = normalizeIndonesianPhone(popText, true);
     }
 
+    debugLog('SC_CONTACT_EXTRACTED', `wa=${no_whatsapp || 'null'} email=${email || 'null'} raw="${popText.replace(/\s+/g, ' ').slice(0, 120)}"`);
+
     // Tutup popover dengan tombol "Got it"
     const gotItBtn =
       popover.querySelector(CREATOR_DETAIL_SELECTORS.sellerContactGotItBtn) ||
@@ -851,6 +898,7 @@
       );
     if (gotItBtn) {
       simulateHumanClick(gotItBtn);
+      debugLog('SC_CONTACT_GOT_IT', 'Tombol Got it diklik');
     }
 
     return { email, no_whatsapp, hasTrigger: true };
@@ -1545,6 +1593,7 @@
         action: 'CARD_CLICKED_WAITING_DETAIL',
         username: cleanUsername,
       });
+      debugLog('LIST_CARD_CLICK', `@${cleanUsername} target=${clickTarget.tagName}.${(clickTarget.className || '').toString().slice(0, 30)}`);
 
       simulateHumanClick(clickTarget);
 
@@ -1897,6 +1946,22 @@
             🚀 Tambahkan ke Staging (0 Kreator)
           </button>
         </div>
+
+        <!-- SECTION DEBUG LOG -->
+        <div style="margin-top:10px;background:rgba(2,6,23,0.75);border:1px solid rgba(148,163,184,0.2);border-radius:10px;padding:8px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;">
+            <span style="font-size:10px;font-weight:700;color:#94a3b8;text-transform:uppercase;">🪵 Debug Log</span>
+            <div style="display:flex;gap:4px;">
+              <button id="tnt-btn-copy-log" type="button" style="background:rgba(99,102,241,0.25);border:1px solid rgba(99,102,241,0.4);color:#c7d2fe;font-size:9.5px;font-weight:700;padding:2px 7px;border-radius:5px;cursor:pointer;">
+                📋 Copy Log
+              </button>
+              <button id="tnt-btn-clear-log" type="button" style="background:rgba(244,63,94,0.15);border:1px solid rgba(244,63,94,0.3);color:#fda4af;font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:5px;cursor:pointer;">
+                🗑️
+              </button>
+            </div>
+          </div>
+          <pre id="tnt-debug-log-box" style="margin:0;max-height:110px;overflow-y:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:9.5px;line-height:1.4;color:#cbd5e1;white-space:pre-wrap;word-break:break-all;">Belum ada log.</pre>
+        </div>
       </div>
     `;
 
@@ -1926,6 +1991,51 @@
     settingsBtn?.addEventListener('click', () => {
       const isVisible = settingsSec.style.display !== 'none';
       setSettingsVisibility(!isVisible);
+    });
+
+    // Render & Live Sync Debug Log
+    const renderDebugLogs = (logs) => {
+      const box = document.getElementById('tnt-debug-log-box');
+      if (!box) return;
+      if (!Array.isArray(logs) || logs.length === 0) {
+        box.textContent = 'Belum ada log.';
+        return;
+      }
+      box.textContent = logs.slice(-80).join('\n');
+      box.scrollTop = box.scrollHeight;
+    };
+
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      chrome.storage.local.get(['tnt_debug_logs'], (res) => {
+        renderDebugLogs(res?.tnt_debug_logs || []);
+      });
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area === 'local' && changes.tnt_debug_logs) {
+          renderDebugLogs(changes.tnt_debug_logs.newValue || []);
+        }
+      });
+    }
+
+    document.getElementById('tnt-btn-copy-log')?.addEventListener('click', () => {
+      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+        chrome.storage.local.get(['tnt_debug_logs'], async (res) => {
+          const text = (res?.tnt_debug_logs || []).join('\n') || 'Log kosong';
+          try {
+            await navigator.clipboard.writeText(text);
+            const btn = document.getElementById('tnt-btn-copy-log');
+            if (btn) {
+              btn.textContent = '✅ Copied!';
+              setTimeout(() => { btn.textContent = '📋 Copy Log'; }, 1500);
+            }
+          } catch (_) {
+            alert(text);
+          }
+        });
+      }
+    });
+
+    document.getElementById('tnt-btn-clear-log')?.addEventListener('click', () => {
+      safeSendMessage({ action: 'CLEAR_DEBUG_LOGS' });
     });
 
     document.getElementById('tnt-btn-close-settings')?.addEventListener('click', () => {
@@ -2416,6 +2526,10 @@
 
     const isDetailPage = window.location.pathname.includes('/creator/detail');
     const isImPage = window.location.pathname.includes('/partner/im');
+    debugLog(
+      'BOOTSTRAP',
+      `url=${window.location.pathname} isDetail=${isDetailPage} isRunning=${Boolean(fullStatus?.state?.isRunning)} curUser=${fullStatus?.state?.currentUsername || '-'}`
+    );
 
     // Skenario A: Halaman IM Chat Room
     if (isImPage) {
@@ -2460,7 +2574,12 @@
 
     if (shouldAutoScrapeDetail) {
       try {
+        debugLog('DETAIL_WAIT_START', 'Memulai waitAndScrapeCreatorDetailPage...');
         const scrapedData = await waitAndScrapeCreatorDetailPage(updateFloatingStatus);
+        debugLog(
+          'DETAIL_SCRAPED_METRICS',
+          `user=@${scrapedData.username} followers=${scrapedData.followers} gmv=${scrapedData.gmv_30d} (${scrapedData.gmv_status}) items=${scrapedData.items_sold_30d}`
+        );
 
         // Cek opsi Buka Kontak (IM Chat) yang dipilih user di panel
         let shouldScrapeContacts = true;
@@ -2470,6 +2589,7 @@
           });
           shouldScrapeContacts = optStore.tnt_opt_scrape_contacts !== false;
         }
+        debugLog('DETAIL_CONTACT_OPT', `shouldScrapeContacts=${shouldScrapeContacts}`);
 
         // JIKA OPSI KONTAK TIDAK DICENTANG (MODE CEPAT):
         // Jangan pernah sentuh kontak / jangan ambil angka acak! Langsung simpan analitik & tutup tab seketika.
@@ -2492,6 +2612,7 @@
         const hasSellerContactIcon = Boolean(
           document.querySelector(CREATOR_DETAIL_SELECTORS.sellerContactIconBtn)
         );
+        debugLog('DETAIL_SC_CHECK', `isSeller=${isSellerCenterSite()} hasSellerContactIcon=${hasSellerContactIcon}`);
         if (isSellerCenterSite() || hasSellerContactIcon) {
           if (hasSellerContactIcon) {
             const scContact = await extractSellerCenterDetailContactInfo(updateFloatingStatus);
@@ -2501,6 +2622,7 @@
             scrapedData.email = null;
             scrapedData.no_whatsapp = null;
           }
+          debugLog('DETAIL_SC_DONE', `user=@${scrapedData.username} wa=${scrapedData.no_whatsapp || 'null'} email=${scrapedData.email || 'null'} -> closing tab`);
           updateFloatingStatus(
             `⚡ Seller Center: @${scrapedData.username} selesai (WA: ${scrapedData.no_whatsapp || '-'}, Email: ${scrapedData.email || '-'}). Menyimpan...`
           );
