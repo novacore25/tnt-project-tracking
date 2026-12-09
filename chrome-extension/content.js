@@ -494,13 +494,13 @@
         notify('⏳ Menunggu elemen profil / cek jika ada verifikasi...');
       }
 
-      await sleep(400);
-      waitedMs += 400;
+      await sleep(200);
+      waitedMs += 200;
     }
 
     // Scroll bertahap ke bawah agar section metrik & demografi ter-render (#collaborations_tab & #followers_tab)
     // HINDARI scroll ke #trends_tab agar puluhan video viral tidak dimuat ke RAM browser
-    notify('📜 Menggulir halaman agar grafik penjualan & demografi ter-load 100%...');
+    notify('📜 Menggulir halaman agar grafik penjualan & demografi ter-load...');
     const sections = [
       CREATOR_DETAIL_SELECTORS.collaborationsSection,
       CREATOR_DETAIL_SELECTORS.followersSection,
@@ -509,20 +509,20 @@
     for (const sel of sections) {
       const secEl = document.querySelector(sel);
       if (secEl) {
-        secEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        await sleep(320);
+        secEl.scrollIntoView({ behavior: 'instant', block: 'center' });
+        await sleep(160);
       }
     }
 
     // Pastikan kembali fokus ke #followers_tab agar canvas Top Locations berada di viewport saat di-sweep
     const followersSec = document.querySelector(CREATOR_DETAIL_SELECTORS.followersSection);
     if (followersSec) {
-      followersSec.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      followersSec.scrollIntoView({ behavior: 'instant', block: 'center' });
     }
 
-    // Tunggu sampai chart demografi (gender/age/locations) ter-render di DOM (maksimal 3.5 detik)
+    // Tunggu sampai chart demografi (gender/age/locations) ter-render di DOM (maksimal 1.6 detik)
     let chartWait = 0;
-    while (chartWait < 3500) {
+    while (chartWait < 1600) {
       const genderLabels = document.querySelectorAll(
         `${CREATOR_DETAIL_SELECTORS.chartFollowersGender} .pcm-pc-label`
       );
@@ -535,8 +535,8 @@
       if ((genderLabels.length > 0 || ageLabels.length > 0) && locCanvas) {
         break;
       }
-      await sleep(300);
-      chartWait += 300;
+      await sleep(150);
+      chartWait += 150;
     }
 
     notify('🔍 Mengekstrak metrik, sales channel, demografi, & Top 5 Lokasi...');
@@ -1582,8 +1582,8 @@
       badgeRowCard(cardEl, `⏳ Scraping @${cleanUsername}...`, '#4f46e5', '#6366f1');
       cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
 
-      // Micro-jitter alami manusia (0.65s - 1.25s) sebelum klik kartu
-      await sleep(randomBetween(650, 1250));
+      // Micro-jitter cepat (0.25s - 0.5s) sebelum klik kartu
+      await sleep(randomBetween(250, 500));
       if (!isListLoopActive) {
         waitingForDetailTab = false;
         return;
