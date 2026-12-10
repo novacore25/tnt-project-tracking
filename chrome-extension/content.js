@@ -1242,8 +1242,13 @@
       }
 
       // 2. Buang elemen <video> & <audio> dari kartu yang sudah selesai diproses / di-skip
-      const processedCards = document.querySelectorAll('[data-tnt-processed="true"]');
-      for (const card of processedCards) {
+      //    + Anti "Aw, Snap!": bersihkan <img> & DOM berat pada baris lama di atas layar sambil kunci tingginya
+      const processedCards = Array.from(document.querySelectorAll('[data-tnt-processed="true"]'));
+      const keepRecentCount = 8;
+      const pruneLimit = Math.max(0, processedCards.length - keepRecentCount);
+
+      for (let i = 0; i < processedCards.length; i++) {
+        const card = processedCards[i];
         const mediaElements = card.querySelectorAll('video, audio');
         for (const m of mediaElements) {
           try {
@@ -1254,24 +1259,74 @@
             m.remove();
           } catch (_) {}
         }
+
+        if (i < pruneLimit && card.getAttribute('data-tnt-pruned') !== 'true') {
+          try {
+            const rect = card.getBoundingClientRect();
+            if (rect.bottom < -150) {
+              const h = Math.round(rect.height);
+              const imgs = card.querySelectorAll('img');
+              for (const img of imgs) {
+                try {
+                  img.removeAttribute('srcset');
+                  img.removeAttribute('src');
+                  img.src = '';
+                  img.remove();
+                } catch (_) {}
+              }
+              if (h > 20) {
+                card.style.minHeight = `${h}px`;
+                card.style.height = `${h}px`;
+              }
+              card.setAttribute('data-tnt-pruned', 'true');
+              if (card.tagName === 'TR') {
+                const colCount = Math.max(1, card.children.length || 6);
+                card.innerHTML = `<td colspan="${colCount}" style="color:#94a3b8;font-size:11px;padding:6px 12px;border-bottom:1px solid #f1f5f9;">✓ Diproses & dibersihkan dari RAM</td>`;
+              } else {
+                card.innerHTML = `<div style="color:#94a3b8;font-size:11px;padding:8px 12px;">✓ Diproses & dibersihkan dari RAM</div>`;
+              }
+            }
+          } catch (_) {}
+        }
       }
     } catch (_) {}
   }
 
   function getScrollContainer() {
-    const direct = document.querySelector(FIND_CREATORS_SELECTORS.scrollContainer);
-    if (direct && direct.scrollHeight > direct.clientHeight + 50) return direct;
-    const tableScroll = document.querySelector('.arco-table-body, div[class*="table-body"], .arco-table-scroll');
-    if (tableScroll && tableScroll.scrollHeight > tableScroll.clientHeight + 50) return tableScroll;
+    const candidates = [
+      document.getElementById('scroll-container'),
+      document.querySelector(FIND_CREATORS_SELECTORS.scrollContainer),
+      document.querySelector('.arco-table-body'),
+      document.querySelector('.arco-table-scroll'),
+      document.querySelector('div[class*="table-body"]'),
+    ].filter(Boolean);
+
+    for (const el of candidates) {
+      if (el.scrollHeight > el.clientHeight + 30) return el;
+    }
+
+    // Walk up from actual table/creator rows to find the real scrollable ancestor in Seller Center
+    const sampleRow = document.querySelector(
+      `${FIND_CREATORS_SELECTORS.rowItem}, tbody tr, .arco-table-body tr, div[role="row"], div[class*="arco-table-tr"]`
+    );
+    let cur = sampleRow?.parentElement || null;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      const style = window.getComputedStyle(cur);
+      const oy = style.overflowY;
+      if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && cur.scrollHeight > cur.clientHeight + 30) {
+        return cur;
+      }
+      cur = cur.parentElement;
+    }
+
     const wrapper = document.querySelector('div[data-e2e="9d644e6c-6279-450c"]');
     if (wrapper) {
       const divs = wrapper.querySelectorAll('div');
       for (const d of divs) {
-        if (d.scrollHeight > d.clientHeight + 50) return d;
+        if (d.scrollHeight > d.clientHeight + 30) return d;
       }
     }
-    const sellerScroll = document.getElementById('scroll-container');
-    if (sellerScroll && sellerScroll.scrollHeight > sellerScroll.clientHeight + 50) return sellerScroll;
+
     return document.scrollingElement || document.documentElement;
   }
 
@@ -1382,36 +1437,85 @@
 
   /**
    * Melakukan Infinite Scroll + Jiggle (scroll ke atas sedikit lalu ke bawah lagi)
-   * agar sensor infinite scroll TikTok tidak macet.
+   * + tunggu spinner/IntersectionObserver agar Seller Center & Partner Center tidak macet.
    */
+  function countVisibleListRows() {
+    return document.querySelectorAll(
+      `${FIND_CREATORS_SELECTORS.rowItem}, tbody tr, .arco-table-body tr, div[role="row"], div[class*="arco-table-tr"]`
+    ).length;
+  }
+
+  function isListLoadingVisible() {
+    const indicators = document.querySelectorAll(
+      '.arco-spin, [class*="loading" i], [class*="spinner" i], [class*="skeleton" i]'
+    );
+    for (const el of indicators) {
+      if (el.closest('#tnt-scraping-creator-panel')) continue;
+      if (el.offsetParent !== null) return true;
+    }
+    return false;
+  }
+
+  async function waitForNewRowsOrLoadEnd(beforeRows, maxWaitMs = 5500) {
+    const started = Date.now();
+    while (Date.now() - started < maxWaitMs) {
+      await sleep(450);
+      if (countVisibleListRows() > beforeRows) return true;
+      if (!isListLoadingVisible() && Date.now() - started > 1400) break;
+    }
+    return countVisibleListRows() > beforeRows;
+  }
+
   async function performInfiniteScrollWithJiggle() {
     const scroller = getScrollContainer();
     if (!scroller) return;
 
-    // Bersihkan buffer RAM sebelum scroll memuat baris-baris baru
+    // Bersihkan buffer RAM & DOM lama sebelum scroll memuat baris-baris baru
     freezeAndPruneMedia();
 
-    const beforeRows = document.querySelectorAll(
-      `${FIND_CREATORS_SELECTORS.rowItem}, tbody tr, .arco-table-body tr`
-    ).length;
+    const beforeRows = countVisibleListRows();
     updateFloatingStatus('📜 Scroll ke bawah untuk memuat baris kreator baru...');
 
-    scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
-    await sleep(1000);
-
-    const afterFirstScroll = document.querySelectorAll(
-      `${FIND_CREATORS_SELECTORS.rowItem}, tbody tr, .arco-table-body tr`
-    ).length;
-    if (afterFirstScroll <= beforeRows) {
-      // Sensor mentok -> lakukan Scroll Jiggle (naik ~260px lalu turun lagi)
-      updateFloatingStatus('🔄 Scroll mentok — melakukan Scroll Jiggle (naik sedikit & turun lagi)...');
-      scroller.scrollBy({ top: -260, behavior: 'smooth' });
-      await sleep(480);
-      scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
-      await sleep(900);
+    // Trigger IntersectionObserver pada baris terakhir terlebih dahulu
+    const allRows = document.querySelectorAll(
+      `${FIND_CREATORS_SELECTORS.rowItem}, tbody tr, .arco-table-body tr, div[role="row"], div[class*="arco-table-tr"]`
+    );
+    const lastRow = allRows[allRows.length - 1];
+    if (lastRow) {
+      try { lastRow.scrollIntoView({ behavior: 'smooth', block: 'end' }); } catch (_) {}
     }
 
-    // Bersihkan lagi video player yang baru masuk ke DOM agar RAM tetap dingin
+    try {
+      scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+      scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
+    } catch (_) {}
+
+    const loadedFirst = await waitForNewRowsOrLoadEnd(beforeRows, 4500);
+    if (!loadedFirst) {
+      // Sensor mentok -> lakukan Scroll Jiggle bertahap agar IntersectionObserver bangun lagi
+      updateFloatingStatus('🔄 Scroll mentok — melakukan Scroll Jiggle bertahap...');
+      try {
+        scroller.scrollBy({ top: -480, behavior: 'smooth' });
+        scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
+      } catch (_) {}
+      await sleep(600);
+
+      try {
+        scroller.scrollTo({ top: Math.max(0, scroller.scrollHeight - 140), behavior: 'smooth' });
+        scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
+      } catch (_) {}
+      await sleep(500);
+
+      try {
+        scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+        scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
+        scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: 300, bubbles: true }));
+      } catch (_) {}
+
+      await waitForNewRowsOrLoadEnd(beforeRows, 4000);
+    }
+
+    // Bersihkan lagi media/DOM lama agar RAM tetap dingin
     freezeAndPruneMedia();
   }
 
@@ -1426,7 +1530,12 @@
     // 1. Cek Mode Table View (baris tabel horizontal: tr, .arco-table-tr, [role="row"])
     const tableRows = Array.from(
       document.querySelectorAll('tbody tr, .arco-table-body tr, div[role="row"], div[class*="arco-table-tr"]')
-    ).filter((r) => !r.closest('thead') && !r.classList.contains('arco-table-header'));
+    ).filter(
+      (r) =>
+        !r.closest('thead') &&
+        !r.classList.contains('arco-table-header') &&
+        r.getAttribute('data-tnt-pruned') !== 'true'
+    );
 
     if (tableRows.length > 0) {
       for (const row of tableRows) {
@@ -1462,6 +1571,7 @@
       for (const row of rows) {
         const children = Array.from(row.children);
         for (const card of children) {
+          if (card.getAttribute('data-tnt-pruned') === 'true') continue;
           const usernameSpan = card.querySelector(FIND_CREATORS_SELECTORS.username);
           if (usernameSpan) {
             const clickTarget =

@@ -267,6 +267,7 @@ export default function CampaignsPage() {
                     <select required className="select" value={formData.campaign_group} onChange={e => setFormData({...formData, campaign_group: e.target.value})}>
                       <option value="Tim Campaign">Tim Campaign</option>
                       <option value="Tim MCN">Tim MCN</option>
+                      <option value="Tim Brand">Tim Brand</option>
                     </select>
                   </div>
                   <div className="space-y-2">
@@ -390,6 +391,7 @@ export default function CampaignsPage() {
             { key: 'all', label: 'Semua Tim' },
             { key: 'Tim Campaign', label: 'Tim Campaign' },
             { key: 'Tim MCN', label: 'Tim MCN' },
+            { key: 'Tim Brand', label: 'Tim Brand' },
           ].map(g => (
             <button
               key={g.key}
@@ -621,6 +623,9 @@ function CampaignCardItem({ campaign, brand, isManager }: { campaign: any, brand
             {(campaign.campaign_group || 'Tim Campaign') === 'Tim MCN' && (
               <span className="inline-flex items-center px-[8px] py-[2px] rounded-full text-[10px] font-bold bg-violet-100 text-violet-700">MCN</span>
             )}
+            {(campaign.campaign_group || 'Tim Campaign') === 'Tim Brand' && (
+              <span className="inline-flex items-center px-[8px] py-[2px] rounded-full text-[10px] font-bold bg-amber-100 text-amber-700">Brand</span>
+            )}
           </div>
 
           
@@ -711,6 +716,7 @@ function CampaignCardItem({ campaign, brand, isManager }: { campaign: any, brand
                     <select required className="select !p-[8px] !text-[13px]" value={formData.campaign_group} onChange={e => setFormData({...formData, campaign_group: e.target.value})}>
                       <option value="Tim Campaign">Tim Campaign</option>
                       <option value="Tim MCN">Tim MCN</option>
+                      <option value="Tim Brand">Tim Brand</option>
                     </select>
                   </div>
                   <div className="space-y-[6px]">
