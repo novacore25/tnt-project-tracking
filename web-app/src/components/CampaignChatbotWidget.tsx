@@ -37,6 +37,171 @@ interface UserMemory {
   content: string;
 }
 
+function renderInlineMarkdown(text: string): React.ReactNode[] {
+  const tokens = text.split(/(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g);
+  return tokens.map((tok, i) => {
+    if (tok.startsWith("**") && tok.endsWith("**") && tok.length > 4) {
+      return (
+        <strong key={i} className="font-bold text-slate-900">
+          {tok.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (tok.startsWith("*") && tok.endsWith("*") && tok.length > 2) {
+      return (
+        <em key={i} className="italic">
+          {tok.slice(1, -1)}
+        </em>
+      );
+    }
+    if (tok.startsWith("`") && tok.endsWith("`") && tok.length > 2) {
+      return (
+        <code key={i} className="px-1 py-0.5 rounded bg-slate-100 text-indigo-700 font-mono text-[11px]">
+          {tok.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={i}>{tok}</React.Fragment>;
+  });
+}
+
+function FormattedChatMarkdown({ content }: { content: string }) {
+  const blocks = content.split(/(```[\s\S]*?```)/g);
+  return (
+    <div className="space-y-1.5 text-xs leading-relaxed">
+      {blocks.map((block, bIdx) => {
+        if (block.startsWith("```") && block.endsWith("```")) {
+          const code = block.replace(/^```[^\n]*\n?/, "").replace(/\n?```$/, "");
+          return (
+            <pre
+              key={bIdx}
+              className="bg-slate-900 text-slate-100 rounded-lg p-2.5 overflow-x-auto font-mono text-[11px] my-1.5"
+            >
+              <code>{code}</code>
+            </pre>
+          );
+        }
+
+        const lines = block.split(/\r?\n/);
+        const elements: React.ReactNode[] = [];
+        let i = 0;
+
+        while (i < lines.length) {
+          const line = lines[i];
+          const trimmed = line.trim();
+
+          if (!trimmed) {
+            i++;
+            continue;
+          }
+
+          // Markdown table
+          if (trimmed.startsWith("|") && i + 1 < lines.length && lines[i + 1].trim().startsWith("|")) {
+            const tableLines: string[] = [];
+            while (i < lines.length && lines[i].trim().startsWith("|")) {
+              tableLines.push(lines[i].trim());
+              i++;
+            }
+            const parseRow = (r: string) =>
+              r
+                .replace(/^\|/, "")
+                .replace(/\|$/, "")
+                .split("|")
+                .map((c) => c.trim());
+            const headers = parseRow(tableLines[0]);
+            const bodyRows = tableLines.slice(1).filter((r) => !/^\|?[\s:-]+\|/.test(r));
+            elements.push(
+              <div key={`tbl-${bIdx}-${i}`} className="overflow-x-auto my-1.5 rounded-lg border border-slate-200">
+                <table className="w-full text-[11px] border-collapse">
+                  <thead>
+                    <tr className="bg-slate-100 border-b border-slate-200">
+                      {headers.map((h, hi) => (
+                        <th key={hi} className="px-2 py-1.5 text-left font-bold text-slate-700">
+                          {renderInlineMarkdown(h)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {bodyRows.map((row, ri) => (
+                      <tr key={ri} className="border-b border-slate-100 last:border-0">
+                        {parseRow(row).map((cell, ci) => (
+                          <td key={ci} className="px-2 py-1 text-slate-700">
+                            {renderInlineMarkdown(cell)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+            continue;
+          }
+
+          // Headings
+          const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+          if (headingMatch) {
+            elements.push(
+              <div key={`h-${bIdx}-${i}`} className="font-bold text-slate-900 text-[13px] pt-1.5">
+                {renderInlineMarkdown(headingMatch[2])}
+              </div>
+            );
+            i++;
+            continue;
+          }
+
+          // Horizontal rule
+          if (/^---+$/.test(trimmed)) {
+            elements.push(<hr key={`hr-${bIdx}-${i}`} className="border-slate-200 my-1.5" />);
+            i++;
+            continue;
+          }
+
+          // Bullet list
+          if (/^[-*•]\s+/.test(trimmed)) {
+            const items: string[] = [];
+            while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
+              items.push(lines[i].trim().replace(/^[-*•]\s+/, ""));
+              i++;
+            }
+            elements.push(
+              <ul key={`ul-${bIdx}-${i}`} className="list-disc pl-4 space-y-0.5">
+                {items.map((it, idx) => (
+                  <li key={idx}>{renderInlineMarkdown(it)}</li>
+                ))}
+              </ul>
+            );
+            continue;
+          }
+
+          // Numbered list
+          if (/^\d+\.\s+/.test(trimmed)) {
+            const items: string[] = [];
+            while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+              items.push(lines[i].trim().replace(/^\d+\.\s+/, ""));
+              i++;
+            }
+            elements.push(
+              <ol key={`ol-${bIdx}-${i}`} className="list-decimal pl-4 space-y-0.5">
+                {items.map((it, idx) => (
+                  <li key={idx}>{renderInlineMarkdown(it)}</li>
+                ))}
+              </ol>
+            );
+            continue;
+          }
+
+          elements.push(<p key={`p-${bIdx}-${i}`}>{renderInlineMarkdown(trimmed)}</p>);
+          i++;
+        }
+
+        return <React.Fragment key={bIdx}>{elements}</React.Fragment>;
+      })}
+    </div>
+  );
+}
+
 export function CampaignChatbotWidget() {
   const { profile } = useAuth();
   const pathname = usePathname();
@@ -373,13 +538,13 @@ export function CampaignChatbotWidget() {
                   className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
                 >
                   <div
-                    className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap break-words ${
+                    className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed break-words ${
                       m.role === "user"
-                        ? "bg-indigo-600 text-white rounded-br-sm"
+                        ? "bg-indigo-600 text-white rounded-br-sm whitespace-pre-wrap"
                         : "bg-white border border-slate-200 text-slate-800 rounded-bl-sm shadow-sm"
                     }`}
                   >
-                    {m.content}
+                    {m.role === "user" ? m.content : <FormattedChatMarkdown content={m.content} />}
                   </div>
                 </div>
               ))
