@@ -2,6 +2,7 @@
 
 import { usePathname } from "next/navigation";
 import { Sidebar } from "@/components/Sidebar";
+import { CampaignChatbotWidget } from "@/components/CampaignChatbotWidget";
 import { AuthProvider, useAuth } from "@/providers/AuthProvider";
 import { Loader2 } from "lucide-react";
 
@@ -56,6 +57,7 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
           {children}
         </div>
       </main>
+      <CampaignChatbotWidget />
     </>
   );
 }
