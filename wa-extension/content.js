@@ -7,6 +7,9 @@
   let inpageCollapsed = false;
   let inpageBaseUrl = 'https://campaign.tntkreatif.com';
   let inpageCampaigns = [];
+  let chatListFilterCampaignId = localStorage.getItem('tnt_wa_chatlist_filter_camp') || '';
+  let chatListFocusMode = localStorage.getItem('tnt_wa_chatlist_focus') === '1';
+  let campaignsInitRequested = false;
   const inpageContextCache = {};
   const inpagePendingPhones = new Set();
 
@@ -276,6 +279,45 @@
         background: #eef2ff;
         border-color: #6366f1;
         color: #3730a3;
+      }
+
+      /* Filter bar di atas daftar chat kiri (#pane-side) */
+      #tnt-chatlist-filter-bar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 12px;
+        background: #f8fafc;
+        border-bottom: 1px solid #e2e8f0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        font-size: 11px;
+        color: #334155;
+      }
+      #tnt-chatlist-filter-bar select {
+        flex: 1;
+        min-width: 0;
+        border: 1px solid #cbd5e1;
+        border-radius: 6px;
+        background: #fff;
+        color: #0f172a;
+        font-size: 11px;
+        font-weight: 600;
+        padding: 3px 6px;
+      }
+      .tnt-focus-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 10.5px;
+        font-weight: 600;
+        color: #475569;
+        cursor: pointer;
+        white-space: nowrap;
+        user-select: none;
+      }
+      .tnt-row-dimmed {
+        opacity: 0.42;
+        transition: opacity 0.15s ease;
       }
 
       /* Badge Label Campaign ala WA Business di daftar chat kiri (#pane-side) */
@@ -653,15 +695,96 @@
     return LABEL_PALETTE[hash % LABEL_PALETTE.length];
   }
 
+  function renderChatListFilterBar() {
+    const paneSide = document.querySelector('#pane-side');
+    if (!paneSide) return;
+    ensureInpageStyles();
+
+    // Kumpulkan daftar campaign dari inpageCampaigns + cache context jika belum lengkap
+    const campMap = new Map();
+    for (const c of inpageCampaigns) {
+      campMap.set(String(c.id), c.nama);
+    }
+    for (const ctx of Object.values(inpageContextCache)) {
+      for (const c of ctx?.dbCampaigns || []) {
+        if (!campMap.has(String(c.campaign_id))) {
+          campMap.set(String(c.campaign_id), c.campaign_nama);
+        }
+      }
+      for (const t of ctx?.waTags || []) {
+        if (!campMap.has(String(t.campaign_id))) {
+          campMap.set(String(t.campaign_id), t.campaign_nama);
+        }
+      }
+    }
+
+    let filterBar = document.getElementById('tnt-chatlist-filter-bar');
+    if (!filterBar) {
+      filterBar = document.createElement('div');
+      filterBar.id = 'tnt-chatlist-filter-bar';
+      paneSide.insertAdjacentElement('beforebegin', filterBar);
+    }
+
+    const optionsHtml = Array.from(campMap.entries())
+      .map(
+        ([id, nama]) =>
+          `<option value="${escapeHtml(id)}" ${String(id) === String(chatListFilterCampaignId) ? 'selected' : ''}>${escapeHtml(nama)}</option>`
+      )
+      .join('');
+
+    const currentSig = `${campMap.size}|${chatListFilterCampaignId}|${chatListFocusMode}`;
+    if (filterBar.getAttribute('data-sig') === currentSig) return;
+    filterBar.setAttribute('data-sig', currentSig);
+
+    filterBar.innerHTML = `
+      <span style="font-weight:700;color:#4f46e5;white-space:nowrap;">🏷️ Filter:</span>
+      <select id="tntChatListCampaignFilter">
+        <option value="">Semua Campaign</option>
+        ${optionsHtml}
+      </select>
+      <label class="tnt-focus-toggle" title="Redupkan chat yang tidak ikut campaign terpilih">
+        <input type="checkbox" id="tntChatListFocusChk" ${chatListFocusMode ? 'checked' : ''} />
+        Fokus
+      </label>
+    `;
+
+    filterBar.querySelector('#tntChatListCampaignFilter')?.addEventListener('change', (e) => {
+      chatListFilterCampaignId = e.target.value || '';
+      localStorage.setItem('tnt_wa_chatlist_filter_camp', chatListFilterCampaignId);
+      filterBar.removeAttribute('data-sig');
+      decorateChatListBadges();
+    });
+
+    filterBar.querySelector('#tntChatListFocusChk')?.addEventListener('change', (e) => {
+      chatListFocusMode = Boolean(e.target.checked);
+      localStorage.setItem('tnt_wa_chatlist_focus', chatListFocusMode ? '1' : '0');
+      filterBar.removeAttribute('data-sig');
+      decorateChatListBadges();
+    });
+  }
+
   function decorateChatListBadges() {
     const paneSide = document.querySelector('#pane-side');
     if (!paneSide) return;
     ensureInpageStyles();
 
+    if (inpageCampaigns.length === 0 && !campaignsInitRequested) {
+      campaignsInitRequested = true;
+      chrome.runtime.sendMessage({ type: 'GET_INPAGE_CONTEXT', phone: '' }, (res) => {
+        if (res?.success && Array.isArray(res.campaigns)) {
+          inpageCampaigns = res.campaigns;
+          renderChatListFilterBar();
+        }
+      });
+    }
+
+    renderChatListFilterBar();
+
     const rows = Array.from(
       paneSide.querySelectorAll('[role="listitem"], [data-testid="cell-frame-container"]')
     );
     const phonesToLookup = [];
+    const filterCampId = Number(chatListFilterCampaignId || 0);
 
     for (const row of rows) {
       const titleEl =
@@ -674,7 +797,11 @@
       if (!phone) {
         const rawText = titleEl.getAttribute('title') || titleEl.textContent || '';
         const match = rawText.match(/(\+?\d[\d\s\-().]{7,20}\d)/);
-        if (!match) continue;
+        if (!match) {
+          if (filterCampId > 0 && chatListFocusMode) row.classList.add('tnt-row-dimmed');
+          else row.classList.remove('tnt-row-dimmed');
+          continue;
+        }
         phone = normalizePhone(match[1]);
         if (!phone) continue;
         row.setAttribute('data-tnt-phone', phone);
@@ -688,18 +815,20 @@
         continue;
       }
 
-      // Kumpulkan label campaign: prioritaskan waTags + campaign approved di DB
+      // Kumpulkan label campaign: jika ada filter campaign, tampilkan HANYA campaign terpilih
       const labelItems = [];
       const seenNames = new Set();
 
       for (const t of ctx.waTags || []) {
+        if (filterCampId > 0 && Number(t.campaign_id) !== filterCampId) continue;
         const key = String(t.campaign_nama || '').trim().toUpperCase();
         if (!key || seenNames.has(key)) continue;
         seenNames.add(key);
         labelItems.push({ name: t.campaign_nama, vtTxt: '' });
       }
       for (const c of ctx.dbCampaigns || []) {
-        if (c.approval !== 'approved' && labelItems.length >= 2) continue;
+        if (filterCampId > 0 && Number(c.campaign_id) !== filterCampId) continue;
+        if (filterCampId === 0 && c.approval !== 'approved' && labelItems.length >= 2) continue;
         const key = String(c.campaign_nama || '').trim().toUpperCase();
         if (!key || seenNames.has(key)) continue;
         seenNames.add(key);
@@ -710,7 +839,17 @@
         });
       }
 
-      if (labelItems.length === 0) continue;
+      if (filterCampId > 0 && chatListFocusMode && labelItems.length === 0) {
+        row.classList.add('tnt-row-dimmed');
+      } else {
+        row.classList.remove('tnt-row-dimmed');
+      }
+
+      const existingLabelRow = row.querySelector('.tnt-chatlist-labels');
+      if (labelItems.length === 0) {
+        if (existingLabelRow) existingLabelRow.remove();
+        continue;
+      }
 
       // Cari container teks di bawah pesan terakhir (sejajar WA Business Labels)
       const secondaryEl =
@@ -721,7 +860,7 @@
       const hostContainer = secondaryEl?.parentElement || titleEl.parentElement?.parentElement;
       if (!hostContainer) continue;
 
-      let labelRow = row.querySelector('.tnt-chatlist-labels');
+      let labelRow = existingLabelRow;
       if (!labelRow) {
         labelRow = document.createElement('div');
         labelRow.className = 'tnt-chatlist-labels';
