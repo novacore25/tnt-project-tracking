@@ -330,6 +330,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             type: 'OPEN_CHAT_BY_PHONE',
             phone: message.phone,
           });
+          if (res?.success && res?.method === 'needs_navigate' && res?.phone) {
+            const tab = await findWhatsAppTab();
+            if (tab && tab.id) {
+              await chrome.tabs.update(tab.id, {
+                url: `https://web.whatsapp.com/send?phone=${encodeURIComponent(res.phone)}`,
+              });
+            }
+          }
           sendResponse(res);
           return;
         }

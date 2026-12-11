@@ -112,20 +112,56 @@
       .tnt-camp-cards {
         display: flex;
         align-items: stretch;
-        gap: 7px;
+        gap: 6px;
         flex-wrap: wrap;
         flex: 1;
+        max-height: 96px;
+        overflow-y: auto;
       }
       .tnt-camp-card {
         background: #ffffff;
         border: 1px solid #cbd5e1;
         border-radius: 7px;
         padding: 4px 8px;
-        min-width: 145px;
-        max-width: 220px;
+        min-width: 140px;
+        max-width: 205px;
         display: flex;
         flex-direction: column;
+        gap: 2px;
+      }
+      .tnt-other-camps {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        flex-wrap: wrap;
+      }
+      .tnt-mini-status {
+        display: inline-flex;
+        align-items: center;
         gap: 3px;
+        padding: 1px 6px;
+        border-radius: 5px;
+        font-size: 10px;
+        font-weight: 600;
+        border: 1px solid #e2e8f0;
+        background: #f8fafc;
+        color: #64748b;
+        white-space: nowrap;
+      }
+      .tnt-mini-status.pending {
+        background: #fffbeb;
+        border-color: #fde68a;
+        color: #92400e;
+      }
+      .tnt-mini-status.alternate {
+        background: #f0f9ff;
+        border-color: #bae6fd;
+        color: #0369a1;
+      }
+      .tnt-mini-status.not_approved {
+        background: #f1f5f9;
+        border-color: #e2e8f0;
+        color: #94a3b8;
       }
       .tnt-camp-card.done { border-color: #86efac; background: #f0fdf4; }
       .tnt-camp-card-top {
@@ -401,8 +437,18 @@
       ? `<span class="tnt-meta-txt">PIC: ${escapeHtml(ctx.last_wa_info.pic_name)}${ctx.last_wa_info.wa_account ? ` (${escapeHtml(ctx.last_wa_info.wa_account)})` : ''}</span>`
       : '';
 
-    // Campaign Cards dengan Progress Bar
-    const campCardsHtml = (ctx?.dbCampaigns || [])
+    // Pisahkan Campaign Approved (kartu progress bar) vs Non-Approved (pill mini nama + status saja)
+    const allCamps = ctx?.dbCampaigns || [];
+    const approvedCamps = allCamps
+      .filter((c) => c.approval === 'approved')
+      .sort((a, b) => {
+        const aDone = Number(a.videos_count || 0) >= Math.max(Number(a.qty_vt || 0), 2) ? 1 : 0;
+        const bDone = Number(b.videos_count || 0) >= Math.max(Number(b.qty_vt || 0), 2) ? 1 : 0;
+        return aDone - bDone;
+      });
+    const otherCamps = allCamps.filter((c) => c.approval !== 'approved');
+
+    const campCardsHtml = approvedCamps
       .map((c) => {
         const target = Math.max(Number(c.qty_vt || 0), 2);
         const count = Number(c.videos_count || 0);
@@ -415,12 +461,16 @@
               <span class="tnt-camp-vt">${count}/${target} VT</span>
             </div>
             <div class="tnt-prog-track"><div class="tnt-prog-fill" style="width:${pct}%"></div></div>
-            <div class="tnt-camp-meta">
-              <span>${escapeHtml(c.approval)}</span>
-              ${c.sample_progress ? `<span>${escapeHtml(c.sample_progress)}</span>` : ''}
-            </div>
+            ${c.sample_progress ? `<div class="tnt-camp-meta"><span>${escapeHtml(c.sample_progress)}</span></div>` : ''}
           </div>
         `;
+      })
+      .join('');
+
+    const otherCampsHtml = otherCamps
+      .map((c) => {
+        const st = (c.approval || 'pending').toLowerCase();
+        return `<span class="tnt-mini-status ${escapeHtml(st)}">${escapeHtml(c.campaign_nama)} • ${escapeHtml(st)}</span>`;
       })
       .join('');
 
@@ -464,6 +514,7 @@
     const row2Html = !inpageCollapsed
       ? `
         ${campCardsHtml || tagPillsHtml ? `<div class="tnt-bar-row"><div class="tnt-camp-cards">${campCardsHtml}${tagPillsHtml}</div></div>` : ''}
+        ${otherCampsHtml ? `<div class="tnt-bar-row"><div class="tnt-other-camps">${otherCampsHtml}</div></div>` : ''}
         ${quickTagBoxHtml ? `<div class="tnt-bar-row"><div class="tnt-bar-left">${quickTagBoxHtml}</div><span class="tnt-meta-txt" data-tnt-feedback></span></div>` : ''}
       `
       : '';
@@ -857,9 +908,17 @@
   }
 
   function findSearchInput() {
-    const container = document.querySelector('[data-testid="chat-list-search-container"]');
-    if (!container) return null;
-    return container.querySelector('[contenteditable="true"], input');
+    const selectors = [
+      '[data-testid="chat-list-search-container"] [contenteditable="true"]',
+      '[data-testid="chat-list-search-container"] input',
+      '#side div[role="textbox"][contenteditable="true"]',
+      '#side [data-lexical-editor="true"]',
+    ];
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      if (el) return el;
+    }
+    return null;
   }
 
   async function setEditableText(el, value) {
@@ -894,7 +953,11 @@
     await setEditableText(searchEl, searchQuery);
     await sleep(750);
 
-    const rows = Array.from(document.querySelectorAll('[data-testid="chat-list"] [data-testid="cell-frame-container"]'));
+    const rows = Array.from(
+      document.querySelectorAll(
+        '[data-testid="chat-list"] [data-testid="cell-frame-container"], #pane-side [data-testid="cell-frame-container"], #pane-side [role="listitem"]'
+      )
+    );
     if (rows.length === 0) {
       return { found: false, row: null };
     }
@@ -931,8 +994,11 @@
     // 1. Coba buka cepat lewat Search Box jika sudah pernah ada riwayat chat (tanpa reload)
     const searchRes = await searchAndInspectRow(phone);
     if (searchRes.found && searchRes.row) {
-      searchRes.row.click();
-      await sleep(300);
+      const targetEl = searchRes.row.querySelector('[role="gridcell"], [data-testid="cell-frame-title"]') || searchRes.row;
+      ['mousedown', 'mouseup', 'click'].forEach((evt) => {
+        targetEl.dispatchEvent(new MouseEvent(evt, { bubbles: true, cancelable: true, view: window }));
+      });
+      await sleep(350);
       await clearSearchBox();
       await sleep(500);
       const snapshot = extractActiveChatSnapshot();
@@ -941,15 +1007,8 @@
 
     await clearSearchBox();
 
-    // 2. Fallback untuk nomor baru (belum pernah chat): klik link compose WA Web
-    const a = document.createElement('a');
-    a.href = `https://web.whatsapp.com/send?phone=${phone}`;
-    a.style.display = 'none';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-
-    return { success: true, method: 'deep_link', phone };
+    // 2. Fallback untuk nomor baru: minta background.js navigasi tab WA Web ke /send?phone=...
+    return { success: true, method: 'needs_navigate', phone };
   }
 
   async function runQueueCheckBatch(phones) {
