@@ -12,11 +12,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$ErrorActionPreference = 'Stop';" ^
   "$base = 'https://raw.githubusercontent.com/novacore25/tnt-project-tracking/main/wa-extension';" ^
   "$ts = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds();" ^
-  "$files = @('manifest.json','background.js','content.js','sidepanel.html','sidepanel.css','sidepanel.js');" ^
+  "$files = @('manifest.json','background.js','content.js','sidepanel.html','sidepanel.css','sidepanel.js','icons/tnt-wa-icon-16.png','icons/tnt-wa-icon-48.png','icons/tnt-wa-icon-128.png');" ^
   "foreach ($f in $files) {" ^
   "  Write-Host ('  -> ' + $f);" ^
-  "  Invoke-WebRequest -Uri ($base + '/' + $f + '?t=' + $ts) -OutFile (Join-Path '%~dp0' ($f + '.tmp')) -UseBasicParsing;" ^
-  "  Move-Item -Force (Join-Path '%~dp0' ($f + '.tmp')) (Join-Path '%~dp0' $f);" ^
+  "  $dest = Join-Path '%~dp0' ($f -replace '/', '\');" ^
+  "  $parent = Split-Path -Parent $dest;" ^
+  "  if ($parent -and -not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null };" ^
+  "  Invoke-WebRequest -Uri ($base + '/' + $f + '?t=' + $ts) -OutFile ($dest + '.tmp') -UseBasicParsing;" ^
+  "  Move-Item -Force ($dest + '.tmp') $dest;" ^
   "}"
 
 if %errorlevel% neq 0 (
