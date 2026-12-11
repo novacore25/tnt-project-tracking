@@ -237,9 +237,7 @@ function FormattedChatMarkdown({ content }: { content: string }) {
 export function CampaignChatbotWidget() {
   const { profile } = useAuth();
   const pathname = usePathname();
-  const isAuthorized = Boolean(
-    profile && ["admin", "manager", "executive"].includes(profile.role)
-  );
+  const isAuthorized = Boolean(profile && profile.status === "approved");
 
   // Semua React Hook wajib di atas sebelum conditional return (AGENTS.md #26)
   const [isOpen, setIsOpen] = useState(false);
@@ -253,6 +251,13 @@ export function CampaignChatbotWidget() {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [memories, setMemories] = useState<UserMemory[]>([]);
+  const [quota, setQuota] = useState<{
+    isLimited: boolean;
+    limit: number | null;
+    used: number;
+    remaining: number | null;
+    resetInMinutes: number;
+  } | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   const campaignMatch = pathname?.match(/\/campaigns\/(\d+)/);
@@ -271,6 +276,7 @@ export function CampaignChatbotWidget() {
         setSessions(data.sessions || []);
         setMessages(data.messages || []);
         setMemories(data.memories || []);
+        if (data.quota) setQuota(data.quota);
       } catch {
         // ignore load error
       } finally {
@@ -656,24 +662,48 @@ export function CampaignChatbotWidget() {
           </div>
 
           {/* Input Box */}
+          {quota?.isLimited && (
+            <div
+              className={`px-3 py-1.5 text-[11px] flex items-center justify-between border-t ${
+                (quota.remaining ?? 0) <= 0
+                  ? "bg-rose-50 border-rose-200 text-rose-700 font-semibold"
+                  : "bg-slate-50 border-slate-200 text-slate-600"
+              }`}
+            >
+              <span>
+                {(quota.remaining ?? 0) <= 0
+                  ? `Batas ${quota.limit} chat habis. Reset dalam ${
+                      quota.resetInMinutes >= 60
+                        ? `${Math.floor(quota.resetInMinutes / 60)}j ${quota.resetInMinutes % 60}m`
+                        : `${quota.resetInMinutes}m`
+                    }`
+                  : `Sisa kuota: ${quota.remaining}/${quota.limit} chat (reset 2 jam)`}
+              </span>
+            </div>
+          )}
           <div className="p-2.5 bg-white border-t border-slate-200 flex items-end gap-2 shrink-0">
             <textarea
               rows={2}
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              disabled={Boolean(quota?.isLimited && (quota.remaining ?? 0) <= 0)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   void handleSend();
                 }
               }}
-              placeholder="Tanya performa campaign, skrip winning, atau kreator..."
-              className="flex-1 resize-none rounded-xl border border-slate-200 px-3 py-2 text-xs focus:outline-none focus:border-violet-400 focus:ring-1 focus:ring-violet-300"
+              placeholder={
+                quota?.isLimited && (quota.remaining ?? 0) <= 0
+                  ? "Kuota chat 2 jam habis. Tunggu hingga reset..."
+                  : "Tanya performa campaign, skrip winning, atau kreator..."
+              }
+              className="flex-1 resize-none rounded-xl border border-slate-200 px-3 py-2 text-xs focus:outline-none focus:border-violet-400 focus:ring-1 focus:ring-violet-300 disabled:bg-slate-100 disabled:text-slate-400"
             />
             <button
               type="button"
               onClick={() => void handleSend()}
-              disabled={sending || !input.trim()}
+              disabled={sending || !input.trim() || Boolean(quota?.isLimited && (quota.remaining ?? 0) <= 0)}
               className="p-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white transition-colors shrink-0"
               title="Kirim"
             >

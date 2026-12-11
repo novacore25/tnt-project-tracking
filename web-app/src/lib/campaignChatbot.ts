@@ -323,11 +323,44 @@ const CHATBOT_TOOLS = [
   },
 ];
 
-async function executeChatTool(userId: string, name: string, args: any): Promise<any> {
+const GLOBAL_CHAT_ROLES = new Set(["admin", "manager", "executive"]);
+
+async function getUserAllowedCampaignIds(userId: string, role: string): Promise<number[] | null> {
+  if (GLOBAL_CHAT_ROLES.has(role) || role === "finance") return null; // null = all campaigns
+  const rows = asRows<{ all_campaigns: boolean; campaign_id: number | null }>(
+    await db.execute(sql`
+      SELECT all_campaigns, campaign_id
+      FROM user_campaigns
+      WHERE user_id::text = ${userId}
+    `)
+  );
+  if (rows.some((r) => r.all_campaigns)) return null;
+  return rows.map((r) => Number(r.campaign_id)).filter((id) => id > 0);
+}
+
+function getToolsForRole(role: string) {
+  if (role === "anggota") {
+    return CHATBOT_TOOLS.filter((t) => t.function.name !== "get_payment_status");
+  }
+  return CHATBOT_TOOLS;
+}
+
+async function executeChatTool(userId: string, userRole: string, name: string, args: any): Promise<any> {
+  const allowedCampaignIds = await getUserAllowedCampaignIds(userId, userRole);
+  const canAccessCampaign = (cid: number) =>
+    allowedCampaignIds === null || allowedCampaignIds.includes(cid);
+
+  if (name === "get_payment_status" && userRole === "anggota") {
+    return { error: "Akses ditolak: data keuangan/pembayaran hanya untuk Manager, Finance, atau Executive." };
+  }
+
   if (name === "list_campaigns") {
     const status = args?.status && args.status !== "all" ? String(args.status) : null;
     const search = args?.search ? `%${String(args.search).trim()}%` : null;
-    return asRows(
+    if (allowedCampaignIds !== null && allowedCampaignIds.length === 0) {
+      return [];
+    }
+    const rows = asRows(
       await db.execute(sql`
         WITH cc_counts AS (
           SELECT campaign_id,
@@ -359,14 +392,20 @@ async function executeChatTool(userId: string, name: string, args: any): Promise
         WHERE (${status}::text IS NULL OR c.status = ${status})
           AND (${search}::text IS NULL OR c.nama ILIKE ${search})
         ORDER BY (c.status = 'aktif') DESC, COALESCE(v.total_gmv, 0) DESC
-        LIMIT 30
+        LIMIT 50
       `)
     );
+    return allowedCampaignIds === null
+      ? rows.slice(0, 30)
+      : rows.filter((r: any) => canAccessCampaign(Number(r.id))).slice(0, 30);
   }
 
   if (name === "get_campaign_performance") {
     const cid = Number(args?.campaign_id);
     if (!cid) return { error: "campaign_id wajib diisi" };
+    if (!canAccessCampaign(cid)) {
+      return { error: "Anda tidak memiliki akses ke campaign ini." };
+    }
     const [summary, countsRes, topSkus] = await Promise.all([
       db.execute(sql`
         SELECT
@@ -413,6 +452,9 @@ async function executeChatTool(userId: string, name: string, args: any): Promise
     const limit = Math.min(15, Math.max(1, Number(args?.limit) || 10));
     const orderBy = args?.order_by === "views" ? "views" : "gmv";
     if (!cid) return { error: "campaign_id wajib diisi" };
+    if (!canAccessCampaign(cid)) {
+      return { error: "Anda tidak memiliki akses ke campaign ini." };
+    }
 
     return asRows(
       await db.execute(sql`
@@ -463,6 +505,9 @@ async function executeChatTool(userId: string, name: string, args: any): Promise
   if (name === "get_campaign_concepts") {
     const cid = Number(args?.campaign_id);
     if (!cid) return { error: "campaign_id wajib diisi" };
+    if (!canAccessCampaign(cid)) {
+      return { error: "Anda tidak memiliki akses ke campaign ini." };
+    }
     return asRows(
       await db.execute(sql`
         WITH video_gmv AS (
@@ -841,8 +886,9 @@ ${sess?.context_summary ? `Ringkasan Konteks Obrolan Sebelumnya:\n${sess.context
   ];
 
   let finalReply = "";
+  const activeTools = getToolsForRole(userRole);
   for (let step = 0; step < 6; step++) {
-    const res = await callChatRouter(llmMessages, CHATBOT_TOOLS, onDelta);
+    const res = await callChatRouter(llmMessages, activeTools, onDelta);
     if (res.tool_calls && res.tool_calls.length > 0) {
       llmMessages.push({
         role: "assistant",
@@ -857,7 +903,7 @@ ${sess?.context_summary ? `Ringkasan Konteks Obrolan Sebelumnya:\n${sess.context
           parsedArgs = {};
         }
         onStatus?.(`Mengambil data (${tc.function?.name})...`);
-        const toolResult = await executeChatTool(userId, tc.function?.name, parsedArgs);
+        const toolResult = await executeChatTool(userId, userRole, tc.function?.name, parsedArgs);
         llmMessages.push({
           role: "tool",
           tool_call_id: tc.id,

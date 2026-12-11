@@ -1,20 +1,66 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { sql } from "drizzle-orm";
-import { requireRole, AuthError } from "@/lib/guards";
+import { requireUser, AuthError } from "@/lib/guards";
 import { runCampaignChatTurn } from "@/lib/campaignChatbot";
+
+const STAFF_CHAT_LIMIT = 25;
+const STAFF_WINDOW_HOURS = 2;
+const UNLIMITED_ROLES = new Set(["admin", "manager", "executive"]);
 
 function asRows<T = any>(res: unknown): T[] {
   if (Array.isArray(res)) return res as T[];
   return ((res as { rows?: T[] } | null | undefined)?.rows ?? []) as T[];
 }
 
+async function getUserChatQuota(userId: string, role: string) {
+  if (UNLIMITED_ROLES.has(role)) {
+    return {
+      isLimited: false,
+      limit: null as number | null,
+      used: 0,
+      remaining: null as number | null,
+      resetInMinutes: 0,
+    };
+  }
+
+  const rows = asRows<{ created_at: string }>(
+    await db.execute(sql`
+      SELECT m.created_at
+      FROM ai_chat_messages m
+      JOIN ai_chat_sessions s ON s.id = m.session_id
+      WHERE s.user_id = ${userId}::uuid
+        AND m.role = 'user'
+        AND m.created_at >= NOW() - (${STAFF_WINDOW_HOURS} || ' hours')::interval
+      ORDER BY m.created_at ASC
+    `)
+  );
+
+  const used = rows.length;
+  const remaining = Math.max(0, STAFF_CHAT_LIMIT - used);
+  let resetInMinutes = 0;
+
+  if (remaining === 0 && rows[0]?.created_at) {
+    const oldestMs = new Date(rows[0].created_at).getTime();
+    const resetAtMs = oldestMs + STAFF_WINDOW_HOURS * 60 * 60 * 1000;
+    resetInMinutes = Math.max(1, Math.ceil((resetAtMs - Date.now()) / 60000));
+  }
+
+  return {
+    isLimited: true,
+    limit: STAFF_CHAT_LIMIT,
+    used,
+    remaining,
+    resetInMinutes,
+  };
+}
+
 export async function GET(req: NextRequest) {
   try {
-    const { profile } = await requireRole("admin", "manager", "executive");
+    const { profile } = await requireUser();
     const sessionIdParam = Number(req.nextUrl.searchParams.get("sessionId") || 0);
 
-    const [sessionsRes, memoriesRes] = await Promise.all([
+    const [sessionsRes, memoriesRes, quota] = await Promise.all([
       db.execute(sql`
         SELECT id, title, context_summary, last_campaign_id, created_at, updated_at
         FROM ai_chat_sessions
@@ -28,6 +74,7 @@ export async function GET(req: NextRequest) {
         WHERE user_id = ${profile.id}::uuid
         ORDER BY updated_at DESC
       `),
+      getUserChatQuota(profile.id, profile.role),
     ]);
 
     const sessions = asRows(sessionsRes);
@@ -51,6 +98,7 @@ export async function GET(req: NextRequest) {
       sessions,
       messages,
       memories: asRows(memoriesRes),
+      quota,
     });
   } catch (err: any) {
     if (err instanceof AuthError) {
@@ -62,7 +110,21 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const { sessionUser, profile } = await requireRole("admin", "manager", "executive");
+    const { sessionUser, profile } = await requireUser();
+    const quota = await getUserChatQuota(profile.id, profile.role);
+    if (quota.isLimited && (quota.remaining ?? 0) <= 0) {
+      const h = Math.floor(quota.resetInMinutes / 60);
+      const m = quota.resetInMinutes % 60;
+      const waitText = h > 0 ? `${h} jam ${m} menit` : `${m} menit`;
+      return NextResponse.json(
+        {
+          error: `Batas ${STAFF_CHAT_LIMIT} chat per 2 jam telah tercapai. Reset dalam ${waitText}.`,
+          quota,
+        },
+        { status: 429 }
+      );
+    }
+
     const body = await req.json();
     const message = String(body?.message || "").trim();
     if (!message) {
@@ -126,7 +188,7 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    const { profile } = await requireRole("admin", "manager", "executive");
+    const { profile } = await requireUser();
     const memoryId = Number(req.nextUrl.searchParams.get("memoryId") || 0);
     const sessionId = Number(req.nextUrl.searchParams.get("sessionId") || 0);
 
