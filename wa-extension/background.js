@@ -124,11 +124,36 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         case 'LOOKUP_PHONES': {
+          const cfg = await getConfig();
           const data = await apiFetch('/api/wa-extension/lookup', {
             method: 'POST',
             body: JSON.stringify({ phones: message.phones || [] }),
           });
+          const firstCtx = data?.contexts ? Object.values(data.contexts)[0] : null;
+          if (firstCtx && Array.isArray(message.phones) && message.phones.length === 1) {
+            sendToWhatsAppTab({
+              type: 'UPDATE_INPAGE_CONTEXT',
+              context: firstCtx,
+              baseUrl: cfg.baseUrl,
+            }).catch(() => {});
+          }
           sendResponse(data);
+          return;
+        }
+
+        case 'GET_INPAGE_CONTEXT': {
+          const cfg = await getConfig();
+          const phone = String(message.phone || '').trim();
+          if (!phone) {
+            sendResponse({ success: false, error: 'Nomor kosong.' });
+            return;
+          }
+          const data = await apiFetch('/api/wa-extension/lookup', {
+            method: 'POST',
+            body: JSON.stringify({ phones: [phone] }),
+          });
+          const context = data?.contexts ? Object.values(data.contexts)[0] || null : null;
+          sendResponse({ success: true, context, baseUrl: cfg.baseUrl });
           return;
         }
 
@@ -174,6 +199,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         case 'SAVE_TIKTOK_VT': {
+          const cfg = await getConfig();
           const data = await apiFetch('/api/wa-extension/save-vt', {
             method: 'POST',
             body: JSON.stringify({
@@ -184,6 +210,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               contentUid: message.contentUid || null,
             }),
           });
+          if (data?.context) {
+            sendToWhatsAppTab({
+              type: 'UPDATE_INPAGE_CONTEXT',
+              context: data.context,
+              baseUrl: cfg.baseUrl,
+            }).catch(() => {});
+          }
           sendResponse(data);
           return;
         }
@@ -223,6 +256,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               lastChatAt: message.lastChatAt || null,
             }),
           });
+          if (data?.context) {
+            sendToWhatsAppTab({
+              type: 'UPDATE_INPAGE_CONTEXT',
+              context: data.context,
+              baseUrl: cfg.baseUrl,
+            }).catch(() => {});
+          }
           sendResponse(data);
           return;
         }
