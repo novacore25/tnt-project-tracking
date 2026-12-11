@@ -63,7 +63,11 @@ function parseCompletionResponse(raw: string): { content: string; tool_calls?: a
   };
 }
 
-async function callChatRouter(messages: any[], tools?: any[]) {
+async function callChatRouter(
+  messages: any[],
+  tools?: any[],
+  onDelta?: (chunk: string) => void
+): Promise<{ content: string; tool_calls?: any[] }> {
   const { baseUrl, apiKey, model } = getChatAiConfig();
   const fallbackModel = "gemini/gemini-3-flash-preview";
 
@@ -75,7 +79,7 @@ async function callChatRouter(messages: any[], tools?: any[]) {
         model: targetModel,
         messages,
         temperature: 0.3,
-        stream: false,
+        stream: Boolean(onDelta),
       };
       if (tools && tools.length > 0) {
         body.tools = tools;
@@ -90,21 +94,76 @@ async function callChatRouter(messages: any[], tools?: any[]) {
         body: JSON.stringify(body),
         signal: controller.signal,
       });
-      const rawText = await res.text();
+
       if (!res.ok) {
-        throw new Error(`9Router HTTP ${res.status}: ${rawText.slice(0, 200)}`);
+        const errText = await res.text();
+        throw new Error(`9Router HTTP ${res.status}: ${errText.slice(0, 200)}`);
       }
-      return parseCompletionResponse(rawText);
+
+      if (!onDelta || !res.body) {
+        const rawText = await res.text();
+        return parseCompletionResponse(rawText);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      const contentParts: string[] = [];
+      const toolCallMap = new Map<number, any>();
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() || "";
+
+        for (const line of lines) {
+          const t = line.trim();
+          if (!t.startsWith("data: ")) continue;
+          const payload = t.slice(6);
+          if (payload === "[DONE]") break;
+          try {
+            const obj = JSON.parse(payload);
+            const delta = obj?.choices?.[0]?.delta;
+            if (delta?.content) {
+              contentParts.push(delta.content);
+              onDelta(delta.content);
+            }
+            if (Array.isArray(delta?.tool_calls)) {
+              for (const tc of delta.tool_calls) {
+                const idx = Number(tc.index || 0);
+                const cur = toolCallMap.get(idx) || {
+                  id: tc.id || `call_${idx}`,
+                  type: "function",
+                  function: { name: "", arguments: "" },
+                };
+                if (tc.id) cur.id = tc.id;
+                if (tc.function?.name) cur.function.name += tc.function.name;
+                if (tc.function?.arguments) cur.function.arguments += tc.function.arguments;
+                toolCallMap.set(idx, cur);
+              }
+            }
+          } catch {
+            // ignore partial SSE chunk
+          }
+        }
+      }
+
+      return {
+        content: contentParts.join(""),
+        tool_calls: toolCallMap.size > 0 ? Array.from(toolCallMap.values()) : undefined,
+      };
     } finally {
       clearTimeout(timer);
     }
   };
 
   try {
-    return await attempt(model, model === fallbackModel ? 60000 : 35000);
+    return await attempt(model, model === fallbackModel ? 65000 : 35000);
   } catch (err) {
     if (model !== fallbackModel) {
-      return await attempt(fallbackModel, 60000);
+      return await attempt(fallbackModel, 65000);
     }
     throw err;
   }
@@ -115,7 +174,8 @@ const CHATBOT_TOOLS = [
     type: "function",
     function: {
       name: "list_campaigns",
-      description: "Ambil daftar campaign beserta ringkasan GMV, ads, dan target dari vw_campaign_summary.",
+      description:
+        "Ambil daftar campaign beserta ringkasan GMV, ads, jumlah kreator approved, dan jumlah video aktual.",
       parameters: {
         type: "object",
         properties: {
@@ -129,7 +189,8 @@ const CHATBOT_TOOLS = [
     type: "function",
     function: {
       name: "get_campaign_performance",
-      description: "Ambil detail metrik performa 1 campaign (GMV video, GMV live, Ads spend/ROAS, pencapaian video/kreator, dan top SKU).",
+      description:
+        "Ambil detail metrik performa 1 campaign secara akurat: total_gmv, total_gmv_video, total_gmv_live, total_ads_spend, total_ads_gmv, total_creators_approved, total_videos_uploaded, dan top_skus.",
       parameters: {
         type: "object",
         properties: {
@@ -143,7 +204,8 @@ const CHATBOT_TOOLS = [
     type: "function",
     function: {
       name: "get_winning_videos_insights",
-      description: "Ambil video dengan GMV atau Views tertinggi beserta transkrip audio, hook, teks di layar, ringkasan visual, dan reasoning konsep AI dari video_ai_insights.",
+      description:
+        "Ambil video dengan GMV atau Views tertinggi beserta transkrip audio, hook, teks di layar, ringkasan visual, dan reasoning konsep AI dari video_ai_insights.",
       parameters: {
         type: "object",
         properties: {
@@ -159,7 +221,8 @@ const CHATBOT_TOOLS = [
     type: "function",
     function: {
       name: "get_campaign_concepts",
-      description: "Ambil daftar master konsep brief (judul, hook, fitur_usp, cta) beserta jumlah video & total GMV per konsep.",
+      description:
+        "Ambil daftar master konsep brief (judul, hook, fitur_usp, cta) beserta jumlah video & total GMV per konsep.",
       parameters: {
         type: "object",
         properties: {
@@ -172,13 +235,57 @@ const CHATBOT_TOOLS = [
   {
     type: "function",
     function: {
-      name: "get_top_creators",
-      description: "Ambil daftar top kreator di 1 campaign atau cari kreator di database.",
+      name: "get_payment_status",
+      description:
+        "Cek status antrean pembayaran kreator (payment_batches & payment_items): batch mana yang masih di Manager, Executive, Finance, Siap Transfer, atau Lunas.",
       parameters: {
         type: "object",
         properties: {
           campaign_id: { type: "integer", description: "Opsional: filter per campaign" },
-          search: { type: "string", description: "Opsional: cari username kreator" },
+          status: {
+            type: "string",
+            description: "Opsional: filter status batch (misal PENDING_MANAGER, PENDING_FINANCE, PAID)",
+          },
+          limit: { type: "integer", description: "Maksimal 25" },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "search_staging_creators",
+      description:
+        "Cari kandidat kreator potensial di Staging Creator (creator_staging) berdasarkan niche, followers, GMV video/live, channel fokus (video/live), atau level.",
+      parameters: {
+        type: "object",
+        properties: {
+          niche: { type: "string", description: "Kata kunci niche (misal skincare, beauty)" },
+          min_followers: { type: "integer" },
+          min_gmv_video: { type: "number" },
+          min_gmv_live: { type: "number" },
+          channel_focus: { type: "string", enum: ["video", "live", "all"] },
+          level: { type: "string" },
+          limit: { type: "integer", description: "Maksimal 15" },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "search_creator_pool_and_history",
+      description:
+        "Cari kreator di Creator Pool utama dan analisis histori performanya di setiap campaign yang pernah diikuti (GMV per campaign, jumlah video, status approval) untuk pertimbangan re-hire di campaign mirip.",
+      parameters: {
+        type: "object",
+        properties: {
+          search: { type: "string", description: "Opsional: username atau display_name kreator" },
+          campaign_keyword: {
+            type: "string",
+            description: "Opsional: cari kreator yang pernah sukses di campaign bernama/kategori mirip",
+          },
+          min_total_gmv: { type: "number", description: "Opsional: minimal total GMV historis" },
           limit: { type: "integer", description: "Maksimal 15" },
         },
       },
@@ -188,11 +295,12 @@ const CHATBOT_TOOLS = [
     type: "function",
     function: {
       name: "save_user_memory",
-      description: "Simpan atau perbarui memori/preferensi permanen khusus untuk user ini (gaya skrip, fokus metrik, instruksi khusus) agar diingat di semua sesi chat berikutnya.",
+      description:
+        "Simpan atau perbarui memori/preferensi permanen khusus untuk user ini (gaya skrip, fokus metrik, instruksi khusus) agar diingat di semua sesi chat berikutnya.",
       parameters: {
         type: "object",
         properties: {
-          memory_key: { type: "string", description: "Kunci singkat lowercase_snake_case, misal: gaya_skrip_favorit" },
+          memory_key: { type: "string", description: "Kunci singkat lowercase_snake_case" },
           content: { type: "string", description: "Isi memori yang jelas dan ringkas" },
         },
         required: ["memory_key", "content"],
@@ -219,8 +327,21 @@ async function executeChatTool(userId: string, name: string, args: any): Promise
   if (name === "list_campaigns") {
     const status = args?.status && args.status !== "all" ? String(args.status) : null;
     const search = args?.search ? `%${String(args.search).trim()}%` : null;
-    const rows = asRows(
+    return asRows(
       await db.execute(sql`
+        WITH cc_counts AS (
+          SELECT campaign_id,
+                 COUNT(*) FILTER (WHERE approval = 'approved')::int AS total_creators_approved
+          FROM campaign_creators
+          GROUP BY campaign_id
+        ),
+        vid_counts AS (
+          SELECT cc.campaign_id,
+                 COUNT(v.id) FILTER (WHERE v.link_video IS NOT NULL OR v.content_uid IS NOT NULL)::int AS total_videos_uploaded
+          FROM videos v
+          JOIN campaign_creators cc ON cc.id = v.campaign_creator_id
+          GROUP BY cc.campaign_id
+        )
         SELECT
           c.id, c.nama, c.status, c.tipe_campaign, c.campaign_group, c.start_date, c.end_date,
           c.target_gmv, c.target_video, c.target_creator,
@@ -229,23 +350,24 @@ async function executeChatTool(userId: string, name: string, args: any): Promise
           ROUND(COALESCE(v.total_gmv_live, 0)) AS total_gmv_live,
           ROUND(COALESCE(v.total_ads_spend, 0)) AS total_ads_spend,
           ROUND(COALESCE(v.total_ads_gmv, 0)) AS total_ads_gmv,
-          COALESCE(v.achievement_video, 0) AS achievement_video,
-          COALESCE(v.achievement_creator, 0) AS achievement_creator
+          COALESCE(ccc.total_creators_approved, 0) AS total_creators_approved,
+          COALESCE(vc.total_videos_uploaded, 0) AS total_videos_uploaded
         FROM campaigns c
         LEFT JOIN vw_campaign_summary v ON v.campaign_id = c.id
+        LEFT JOIN cc_counts ccc ON ccc.campaign_id = c.id
+        LEFT JOIN vid_counts vc ON vc.campaign_id = c.id
         WHERE (${status}::text IS NULL OR c.status = ${status})
           AND (${search}::text IS NULL OR c.nama ILIKE ${search})
         ORDER BY (c.status = 'aktif') DESC, COALESCE(v.total_gmv, 0) DESC
         LIMIT 30
       `)
     );
-    return rows;
   }
 
   if (name === "get_campaign_performance") {
     const cid = Number(args?.campaign_id);
     if (!cid) return { error: "campaign_id wajib diisi" };
-    const [summary, topSkus] = await Promise.all([
+    const [summary, countsRes, topSkus] = await Promise.all([
       db.execute(sql`
         SELECT
           c.id, c.nama, c.status, c.tipe_campaign, c.campaign_group, c.start_date, c.end_date,
@@ -254,18 +376,22 @@ async function executeChatTool(userId: string, name: string, args: any): Promise
           ROUND(COALESCE(v.total_gmv_video, 0)) AS total_gmv_video,
           ROUND(COALESCE(v.total_gmv_live, 0)) AS total_gmv_live,
           ROUND(COALESCE(v.total_ads_spend, 0)) AS total_ads_spend,
-          ROUND(COALESCE(v.total_ads_gmv, 0)) AS total_ads_gmv,
-          COALESCE(v.achievement_video, 0) AS achievement_video,
-          COALESCE(v.achievement_creator, 0) AS achievement_creator
+          ROUND(COALESCE(v.total_ads_gmv, 0)) AS total_ads_gmv
         FROM campaigns c
         LEFT JOIN vw_campaign_summary v ON v.campaign_id = c.id
         WHERE c.id = ${cid}
         LIMIT 1
       `),
       db.execute(sql`
+        SELECT
+          (SELECT COUNT(*)::int FROM campaign_creators WHERE campaign_id = ${cid} AND approval = 'approved') AS total_creators_approved,
+          (SELECT COUNT(v.id)::int FROM videos v JOIN campaign_creators cc ON cc.id = v.campaign_creator_id WHERE cc.campaign_id = ${cid} AND (v.link_video IS NOT NULL OR v.content_uid IS NOT NULL)) AS total_videos_uploaded,
+          (SELECT COUNT(v.id)::int FROM videos v JOIN campaign_creators cc ON cc.id = v.campaign_creator_id WHERE cc.campaign_id = ${cid} AND v.vt_approval = 'approved') AS total_videos_approved
+      `),
+      db.execute(sql`
         SELECT sk.id AS sku_id, sk.product_id, sk.nama_produk,
                ROUND(COALESCE(SUM(s.gmv), 0)) AS gmv,
-               COALESCE(SUM(s.quantity), 0) AS qty_sold
+               COALESCE(SUM(s.quantity), 0)::int AS qty_sold
         FROM skus sk
         LEFT JOIN sales s ON s.sku_id = sk.id AND s.campaign_id = ${cid}
         WHERE sk.campaign_id = ${cid}
@@ -274,8 +400,10 @@ async function executeChatTool(userId: string, name: string, args: any): Promise
         LIMIT 10
       `),
     ]);
+    const cRow = asRows(summary)[0] || null;
+    const cnt = asRows(countsRes)[0] || {};
     return {
-      campaign: asRows(summary)[0] || null,
+      campaign: cRow ? { ...cRow, ...cnt } : null,
       top_skus: asRows(topSkus),
     };
   }
@@ -286,7 +414,7 @@ async function executeChatTool(userId: string, name: string, args: any): Promise
     const orderBy = args?.order_by === "views" ? "views" : "gmv";
     if (!cid) return { error: "campaign_id wajib diisi" };
 
-    const rows = asRows(
+    return asRows(
       await db.execute(sql`
         WITH video_gmv AS (
           SELECT content_uid, ROUND(SUM(gmv)) AS gmv, SUM(quantity) AS sold
@@ -330,13 +458,12 @@ async function executeChatTool(userId: string, name: string, args: any): Promise
         LIMIT ${limit}
       `)
     );
-    return rows;
   }
 
   if (name === "get_campaign_concepts") {
     const cid = Number(args?.campaign_id);
     if (!cid) return { error: "campaign_id wajib diisi" };
-    const rows = asRows(
+    return asRows(
       await db.execute(sql`
         WITH video_gmv AS (
           SELECT content_uid, SUM(gmv) AS gmv
@@ -360,31 +487,131 @@ async function executeChatTool(userId: string, name: string, args: any): Promise
         ORDER BY cc.no_konsep ASC, cc.id ASC
       `)
     );
-    return rows;
   }
 
-  if (name === "get_top_creators") {
+  if (name === "get_payment_status") {
     const cid = args?.campaign_id ? Number(args.campaign_id) : null;
-    const search = args?.search ? `%${String(args.search).trim()}%` : null;
-    const limit = Math.min(15, Math.max(1, Number(args?.limit) || 10));
-    const rows = asRows(
+    const status = args?.status ? String(args.status).trim() : null;
+    const limit = Math.min(25, Math.max(1, Number(args?.limit) || 15));
+    return asRows(
       await db.execute(sql`
         SELECT
-          c.id AS creator_id, c.username, c.display_name, c.tier,
-          COUNT(DISTINCT cc.campaign_id)::int AS campaigns_count,
-          ROUND(COALESCE(SUM(s.gmv), 0)) AS total_gmv
-        FROM creators c
-        JOIN campaign_creators cc ON cc.creator_id = c.id
-        LEFT JOIN sales s ON LOWER(s.creator_username) = LOWER(c.username)
-          AND (${cid}::int IS NULL OR s.campaign_id = ${cid})
-        WHERE (${cid}::int IS NULL OR cc.campaign_id = ${cid})
-          AND (${search}::text IS NULL OR c.username ILIKE ${search} OR c.display_name ILIKE ${search})
-        GROUP BY c.id, c.username, c.display_name, c.tier
-        ORDER BY total_gmv DESC
+          pb.id AS batch_id,
+          c.nama AS campaign_nama,
+          pb.campaign_id,
+          pb.batch_label,
+          pb.status AS batch_status,
+          pb.submitted_at,
+          pb.paid_at,
+          COUNT(pi.id)::int AS total_items,
+          ROUND(COALESCE(SUM(pi.nominal), 0)) AS total_nominal,
+          COUNT(pi.id) FILTER (WHERE pi.final_status = 'paid')::int AS paid_items,
+          COUNT(pi.id) FILTER (WHERE pi.final_status = 'ready_to_pay')::int AS ready_to_pay_items
+        FROM payment_batches pb
+        JOIN campaigns c ON c.id = pb.campaign_id
+        LEFT JOIN payment_items pi ON pi.batch_id = pb.id
+        WHERE (${cid}::int IS NULL OR pb.campaign_id = ${cid})
+          AND (${status}::text IS NULL OR UPPER(pb.status) = UPPER(${status}))
+        GROUP BY pb.id, c.nama, pb.campaign_id, pb.batch_label, pb.status, pb.submitted_at, pb.paid_at
+        ORDER BY pb.created_at DESC
         LIMIT ${limit}
       `)
     );
-    return rows;
+  }
+
+  if (name === "search_staging_creators") {
+    const niche = args?.niche ? `%${String(args.niche).trim()}%` : null;
+    const minFollowers = args?.min_followers ? Number(args.min_followers) : null;
+    const minGmvVideo = args?.min_gmv_video ? Number(args.min_gmv_video) : null;
+    const minGmvLive = args?.min_gmv_live ? Number(args.min_gmv_live) : null;
+    const channelFocus = args?.channel_focus && args.channel_focus !== "all" ? String(args.channel_focus) : null;
+    const level = args?.level ? `%${String(args.level).trim()}%` : null;
+    const limit = Math.min(15, Math.max(1, Number(args?.limit) || 10));
+
+    return asRows(
+      await db.execute(sql`
+        SELECT
+          id, username, display_name, level, followers, primary_niche,
+          ROUND(COALESCE(gmv_30d, 0)) AS gmv_30d,
+          ROUND(COALESCE(gmv_30d_video, 0)) AS gmv_30d_video,
+          ROUND(COALESCE(gmv_30d_live, 0)) AS gmv_30d_live,
+          pct_video, pct_live, avg_video_views, avg_live_views,
+          no_whatsapp, email, status_staging
+        FROM creator_staging
+        WHERE (${niche}::text IS NULL OR primary_niche ILIKE ${niche})
+          AND (${minFollowers}::bigint IS NULL OR COALESCE(followers, 0) >= ${minFollowers})
+          AND (${minGmvVideo}::numeric IS NULL OR COALESCE(gmv_30d_video, 0) >= ${minGmvVideo})
+          AND (${minGmvLive}::numeric IS NULL OR COALESCE(gmv_30d_live, 0) >= ${minGmvLive})
+          AND (${level}::text IS NULL OR COALESCE(level, '') ILIKE ${level})
+          AND (
+            ${channelFocus}::text IS NULL
+            OR (${channelFocus} = 'video' AND COALESCE(pct_video, 0) >= 60)
+            OR (${channelFocus} = 'live' AND COALESCE(pct_live, 0) >= 60)
+          )
+        ORDER BY COALESCE(gmv_30d, 0) DESC
+        LIMIT ${limit}
+      `)
+    );
+  }
+
+  if (name === "search_creator_pool_and_history") {
+    const search = args?.search ? `%${String(args.search).trim()}%` : null;
+    const campaignKw = args?.campaign_keyword ? `%${String(args.campaign_keyword).trim()}%` : null;
+    const minTotalGmv = args?.min_total_gmv ? Number(args.min_total_gmv) : null;
+    const limit = Math.min(15, Math.max(1, Number(args?.limit) || 10));
+
+    return asRows(
+      await db.execute(sql`
+        WITH creator_camp_stats AS (
+          SELECT
+            cc.creator_id,
+            cc.campaign_id,
+            cam.nama AS campaign_nama,
+            cc.approval,
+            COUNT(v.id) FILTER (WHERE v.link_video IS NOT NULL OR v.content_uid IS NOT NULL)::int AS videos_count,
+            ROUND(COALESCE((
+              SELECT SUM(s.gmv)
+              FROM sales s
+              WHERE s.campaign_id = cc.campaign_id
+                AND LOWER(s.creator_username) = LOWER(c.username)
+            ), 0)) AS campaign_gmv
+          FROM campaign_creators cc
+          JOIN creators c ON c.id = cc.creator_id
+          JOIN campaigns cam ON cam.id = cc.campaign_id
+          LEFT JOIN videos v ON v.campaign_creator_id = cc.id
+          GROUP BY cc.creator_id, cc.campaign_id, cam.nama, cc.approval, c.username
+        )
+        SELECT
+          c.id AS creator_id,
+          c.username,
+          c.display_name,
+          c.tier,
+          c.no_wa,
+          COUNT(DISTINCT ccs.campaign_id)::int AS campaigns_joined,
+          COALESCE(SUM(ccs.videos_count), 0)::int AS total_videos_delivered,
+          ROUND(COALESCE(SUM(ccs.campaign_gmv), 0)) AS total_historical_gmv,
+          JSON_AGG(
+            JSON_BUILD_OBJECT(
+              'campaign_id', ccs.campaign_id,
+              'campaign_nama', ccs.campaign_nama,
+              'approval', ccs.approval,
+              'videos_count', ccs.videos_count,
+              'gmv', ccs.campaign_gmv
+            ) ORDER BY ccs.campaign_gmv DESC
+          ) AS campaign_history
+        FROM creators c
+        JOIN creator_camp_stats ccs ON ccs.creator_id = c.id
+        WHERE (${search}::text IS NULL OR c.username ILIKE ${search} OR COALESCE(c.display_name, '') ILIKE ${search})
+          AND (${campaignKw}::text IS NULL OR EXISTS (
+            SELECT 1 FROM creator_camp_stats sub
+            WHERE sub.creator_id = c.id AND sub.campaign_nama ILIKE ${campaignKw}
+          ))
+        GROUP BY c.id, c.username, c.display_name, c.tier, c.no_wa
+        HAVING (${minTotalGmv}::numeric IS NULL OR COALESCE(SUM(ccs.campaign_gmv), 0) >= ${minTotalGmv})
+        ORDER BY total_historical_gmv DESC
+        LIMIT ${limit}
+      `)
+    );
   }
 
   if (name === "save_user_memory") {
@@ -413,7 +640,12 @@ async function executeChatTool(userId: string, name: string, args: any): Promise
   return { error: `Tool tidak dikenal: ${name}` };
 }
 
-async function maybeRollContextSummary(sessionId: number, currentSummary: string | null, summarizedUpToId: number) {
+async function maybeRollContextSummary(
+  userId: string,
+  sessionId: number,
+  currentSummary: string | null,
+  summarizedUpToId: number
+) {
   const recentWindow = asRows<{ id: number }>(
     await db.execute(sql`
       SELECT id FROM ai_chat_messages
@@ -443,27 +675,57 @@ async function maybeRollContextSummary(sessionId: number, currentSummary: string
     .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content.slice(0, 800)}`)
     .join("\n");
 
-  const prompt = `Ringkas dan gabungkan konteks obrolan ini secara padat dan jelas (maksimal 250 kata, Bahasa Indonesia) agar diskusi berikutnya tetap nyambung penuh. Pertahankan nama campaign, angka penting, keputusan strategi, dan gaya skrip yang disepakati.
+  const prompt = `Tugas ganda:
+1. Gabungkan "Ringkasan Sebelumnya" + "Pesan Tambahan" menjadi ringkasan konteks yang padat (maks 250 kata, Bahasa Indonesia) dengan mempertahankan nama campaign, angka penting, keputusan strategi, dan skrip yang disetujui.
+2. Ekstrak jika ada preferensi/kebiasaan/instruksi permanen baru dari user (misal gaya skrip, fokus metrik, format laporan) untuk disimpan ke memori jangka panjang user. Jika tidak ada, kosongkan array.
 
 Ringkasan Sebelumnya:
 ${currentSummary || "(Belum ada)"}
 
-Pesan Tambahan untuk Digabung:
-${transcript}`;
+Pesan Tambahan:
+${transcript}
+
+Balas HANYA JSON valid tanpa markdown:
+{
+  "summary": "...",
+  "new_memories": [
+    {"memory_key": "snake_case_key", "content": "..."}
+  ]
+}`;
 
   try {
     const res = await callChatRouter([{ role: "user", content: prompt }]);
-    if (res.content) {
+    const cleaned = res.content.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+    const first = cleaned.indexOf("{");
+    const last = cleaned.lastIndexOf("}");
+    if (first === -1 || last <= first) return;
+    const parsed = JSON.parse(cleaned.slice(first, last + 1));
+
+    if (parsed?.summary) {
       await db.execute(sql`
         UPDATE ai_chat_sessions
-        SET context_summary = ${res.content.trim()},
+        SET context_summary = ${String(parsed.summary).trim()},
             summarized_up_to_id = ${lastSummarizedId},
             updated_at = NOW()
         WHERE id = ${sessionId}
       `);
     }
+
+    if (Array.isArray(parsed?.new_memories)) {
+      for (const m of parsed.new_memories.slice(0, 5)) {
+        const key = String(m?.memory_key || "").trim().toLowerCase().replace(/[^a-z0-9_]/g, "_").slice(0, 60);
+        const content = String(m?.content || "").trim().slice(0, 1000);
+        if (!key || !content) continue;
+        await db.execute(sql`
+          INSERT INTO ai_user_memories (user_id, memory_key, content, updated_at)
+          VALUES (${userId}::uuid, ${key}, ${content}, NOW())
+          ON CONFLICT (user_id, memory_key) DO UPDATE
+          SET content = EXCLUDED.content, updated_at = NOW()
+        `);
+      }
+    }
   } catch {
-    // non-fatal if summary fails
+    // non-fatal if summary/auto-memory fails
   }
 }
 
@@ -474,8 +736,10 @@ export async function runCampaignChatTurn(params: {
   sessionId?: number | null;
   message: string;
   currentCampaignId?: number | null;
+  onDelta?: (chunk: string) => void;
+  onStatus?: (statusText: string) => void;
 }) {
-  const { userId, userName, userRole, message, currentCampaignId } = params;
+  const { userId, userName, userRole, message, currentCampaignId, onDelta, onStatus } = params;
   let sessionId = params.sessionId ? Number(params.sessionId) : 0;
 
   if (sessionId) {
@@ -546,16 +810,22 @@ export async function runCampaignChatTurn(params: {
     year: "numeric",
   });
 
-  const systemPrompt = `Kamu adalah TNT Campaign AI Assistant untuk internal manajemen TNT Agency (mirip asisten strategist & copywriter di Discord).
+  const systemPrompt = `Kamu adalah TNT Campaign AI Assistant untuk internal manajemen TNT Agency.
 User saat ini: ${userName} (Role: ${userRole}).
 Tanggal hari ini: ${today}.
 ${currentCampaignId ? `Halaman campaign yang sedang dibuka user: campaign_id = ${currentCampaignId}.` : "User sedang berada di halaman umum (bukan halaman campaign spesifik)."}
 
 Aturan mutlak:
-1. Jawab dalam Bahasa Indonesia yang tajam, ringkas, dan berbasis data nyata.
-2. JANGAN mengarang angka GMV, views, atau transkrip video. Selalu panggil tool yang tersedia untuk mengambil data terbaru dari database.
-3. Jika user meminta membuat skrip video atau analisis konten, panggil get_winning_videos_insights dan get_campaign_concepts terlebih dahulu agar skrip berdasar video winning nyata.
-4. Gunakan save_user_memory secara proaktif bila user menyebutkan preferensi permanen (misal gaya bahasa, format laporan, target fokus), dan hormati memori user di bawah ini.
+1. Jawab dalam Bahasa Indonesia yang tajam, ringkas, dan berbasis data nyata (format Markdown rapi).
+2. JANGAN pernah mengarang angka GMV, views, jumlah kreator, jumlah video, atau transkrip. Selalu panggil tool yang tersedia terlebih dahulu.
+3. JANGAN tertukar antar metrik:
+   - \`total_creators_approved\` = jumlah kreator (orang).
+   - \`total_videos_uploaded\` = jumlah video yang diunggah.
+   Selalu sebut keduanya secara terpisah dan presisi.
+4. Jika user meminta skrip video/evaluasi konten, panggil get_winning_videos_insights dan get_campaign_concepts dulu.
+5. Jika user mencari kreator terbaik lintas campaign atau kandidat baru, gunakan search_creator_pool_and_history dan/atau search_staging_creators.
+6. Jika user menanyakan tagihan/keuangan/pembayaran, gunakan get_payment_status.
+7. Gunakan save_user_memory bila user menyebut preferensi permanen, dan hormati memori user di bawah ini.
 
 Memori Jangka Panjang User (${userName}):
 ${memories.length > 0 ? memories.map((m) => `- [${m.memory_key}]: ${m.content}`).join("\n") : "(Belum ada memori tersimpan untuk user ini)"}
@@ -571,8 +841,8 @@ ${sess?.context_summary ? `Ringkasan Konteks Obrolan Sebelumnya:\n${sess.context
   ];
 
   let finalReply = "";
-  for (let step = 0; step < 5; step++) {
-    const res = await callChatRouter(llmMessages, CHATBOT_TOOLS);
+  for (let step = 0; step < 6; step++) {
+    const res = await callChatRouter(llmMessages, CHATBOT_TOOLS, onDelta);
     if (res.tool_calls && res.tool_calls.length > 0) {
       llmMessages.push({
         role: "assistant",
@@ -586,6 +856,7 @@ ${sess?.context_summary ? `Ringkasan Konteks Obrolan Sebelumnya:\n${sess.context
         } catch {
           parsedArgs = {};
         }
+        onStatus?.(`Mengambil data (${tc.function?.name})...`);
         const toolResult = await executeChatTool(userId, tc.function?.name, parsedArgs);
         llmMessages.push({
           role: "tool",
@@ -601,6 +872,7 @@ ${sess?.context_summary ? `Ringkasan Konteks Obrolan Sebelumnya:\n${sess.context
 
   if (!finalReply) {
     finalReply = "Maaf, batas langkah pencarian data tercapai. Coba perjelas pertanyaan Anda.";
+    onDelta?.(finalReply);
   }
 
   await db.execute(sql`
@@ -611,8 +883,8 @@ ${sess?.context_summary ? `Ringkasan Konteks Obrolan Sebelumnya:\n${sess.context
     UPDATE ai_chat_sessions SET updated_at = NOW() WHERE id = ${sessionId}
   `);
 
-  // Non-blocking rolling summary update
   void maybeRollContextSummary(
+    userId,
     sessionId,
     sess?.context_summary || null,
     Number(sess?.summarized_up_to_id || 0)

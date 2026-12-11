@@ -15,6 +15,8 @@ import {
   Brain,
   Trash2,
   MessageSquare,
+  Copy,
+  Check,
 } from "lucide-react";
 
 interface ChatMessage {
@@ -65,6 +67,34 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
   });
 }
 
+function CopyButton({ text, label = "Salin", compact = false }: { text: string; label?: string; compact?: boolean }) {
+  const [copied, setCopied] = useState(false);
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // ignore clipboard error
+    }
+  };
+  return (
+    <button
+      type="button"
+      onClick={() => void handleCopy()}
+      className={
+        compact
+          ? "inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-sans transition-colors"
+          : "inline-flex items-center gap-1 text-[10px] font-medium text-slate-400 hover:text-indigo-600 transition-colors"
+      }
+      title={label}
+    >
+      {copied ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+      <span>{copied ? "Tersalin" : label}</span>
+    </button>
+  );
+}
+
 function FormattedChatMarkdown({ content }: { content: string }) {
   const blocks = content.split(/(```[\s\S]*?```)/g);
   return (
@@ -73,12 +103,14 @@ function FormattedChatMarkdown({ content }: { content: string }) {
         if (block.startsWith("```") && block.endsWith("```")) {
           const code = block.replace(/^```[^\n]*\n?/, "").replace(/\n?```$/, "");
           return (
-            <pre
-              key={bIdx}
-              className="bg-slate-900 text-slate-100 rounded-lg p-2.5 overflow-x-auto font-mono text-[11px] my-1.5"
-            >
-              <code>{code}</code>
-            </pre>
+            <div key={bIdx} className="relative group my-1.5">
+              <div className="absolute top-1.5 right-1.5">
+                <CopyButton text={code} label="Salin" compact />
+              </div>
+              <pre className="bg-slate-900 text-slate-100 rounded-lg p-2.5 pt-7 overflow-x-auto font-mono text-[11px]">
+                <code>{code}</code>
+              </pre>
+            </div>
           );
         }
 
@@ -215,6 +247,7 @@ export function CampaignChatbotWidget() {
   const [activeTab, setActiveTab] = useState<"chat" | "history" | "memory">("chat");
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
+  const [statusText, setStatusText] = useState<string>("");
   const [input, setInput] = useState("");
   const [activeSessionId, setActiveSessionId] = useState<number | null>(null);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
@@ -267,13 +300,15 @@ export function CampaignChatbotWidget() {
 
     if (!customText) setInput("");
     setActiveTab("chat");
-    const tempUserMsg: ChatMessage = {
-      id: Date.now(),
-      role: "user",
-      content: text,
-    };
-    setMessages((prev) => [...prev, tempUserMsg]);
+    const tempUserId = Date.now();
+    const tempAiId = tempUserId + 1;
+    setMessages((prev) => [
+      ...prev,
+      { id: tempUserId, role: "user", content: text },
+      { id: tempAiId, role: "assistant", content: "" },
+    ]);
     setSending(true);
+    setStatusText("Memproses pertanyaan...");
 
     try {
       const res = await fetch("/api/ai-chat", {
@@ -285,23 +320,69 @@ export function CampaignChatbotWidget() {
           currentCampaignId,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setMessages((prev) => [
-          ...prev,
-          { id: Date.now() + 1, role: "assistant", content: `Error: ${data?.error || "Gagal memproses"}` },
-        ]);
-      } else {
-        setActiveSessionId(data.sessionId);
-        await loadChatState(data.sessionId);
+
+      if (!res.ok || !res.body) {
+        const errData = await res.json().catch(() => ({}));
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === tempAiId ? { ...m, content: `Error: ${errData?.error || "Gagal memproses"}` } : m
+          )
+        );
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      let resolvedSessionId = activeSessionId;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split(/\r?\n/);
+        buf = lines.pop() || "";
+
+        for (const line of lines) {
+          const t = line.trim();
+          if (!t.startsWith("data: ")) continue;
+          try {
+            const ev = JSON.parse(t.slice(6));
+            if (ev.type === "status" && ev.text) {
+              setStatusText(ev.text);
+            } else if (ev.type === "delta" && ev.text) {
+              setStatusText("");
+              setMessages((prev) =>
+                prev.map((m) => (m.id === tempAiId ? { ...m, content: m.content + ev.text } : m))
+              );
+            } else if (ev.type === "done" && ev.sessionId) {
+              resolvedSessionId = ev.sessionId;
+              setActiveSessionId(ev.sessionId);
+            } else if (ev.type === "error") {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === tempAiId ? { ...m, content: `Error: ${ev.error || "Gagal memproses"}` } : m
+                )
+              );
+            }
+          } catch {
+            // ignore chunk
+          }
+        }
+      }
+
+      if (resolvedSessionId) {
+        await loadChatState(resolvedSessionId);
       }
     } catch (err: any) {
-      setMessages((prev) => [
-        ...prev,
-        { id: Date.now() + 1, role: "assistant", content: `Error: ${err?.message || "Koneksi terputus"}` },
-      ]);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === tempAiId ? { ...m, content: `Error: ${err?.message || "Koneksi terputus"}` } : m
+        )
+      );
     } finally {
       setSending(false);
+      setStatusText("");
     }
   };
 
@@ -532,28 +613,42 @@ export function CampaignChatbotWidget() {
                 </div>
               </div>
             ) : (
-              messages.map((m) => (
-                <div
-                  key={m.id}
-                  className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
-                >
+              messages.map((m) => {
+                if (m.role === "assistant" && !m.content && sending) return null;
+                return (
                   <div
-                    className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed break-words ${
-                      m.role === "user"
-                        ? "bg-indigo-600 text-white rounded-br-sm whitespace-pre-wrap"
-                        : "bg-white border border-slate-200 text-slate-800 rounded-bl-sm shadow-sm"
-                    }`}
+                    key={m.id}
+                    className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
                   >
-                    {m.role === "user" ? m.content : <FormattedChatMarkdown content={m.content} />}
+                    <div
+                      className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed break-words ${
+                        m.role === "user"
+                          ? "bg-indigo-600 text-white rounded-br-sm whitespace-pre-wrap"
+                          : "bg-white border border-slate-200 text-slate-800 rounded-bl-sm shadow-sm"
+                      }`}
+                    >
+                      {m.role === "user" ? (
+                        m.content
+                      ) : (
+                        <>
+                          <FormattedChatMarkdown content={m.content} />
+                          {m.content && (
+                            <div className="mt-1.5 pt-1 border-t border-slate-100 flex justify-end">
+                              <CopyButton text={m.content} label="Salin" />
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
-            {sending && (
+            {sending && statusText && (
               <div className="flex justify-start">
                 <div className="bg-white border border-slate-200 rounded-2xl rounded-bl-sm px-3.5 py-2.5 text-xs text-slate-500 flex items-center gap-2 shadow-sm">
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-600" />
-                  <span>Sedang menganalisis data...</span>
+                  <span>{statusText}</span>
                 </div>
               </div>
             )}

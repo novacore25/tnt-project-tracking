@@ -71,16 +71,51 @@ export async function POST(req: NextRequest) {
     const sessionId = body?.sessionId ? Number(body.sessionId) : null;
     const currentCampaignId = body?.currentCampaignId ? Number(body.currentCampaignId) : null;
 
-    const result = await runCampaignChatTurn({
-      userId: profile.id,
-      userName: (sessionUser as any)?.name || profile.email,
-      userRole: profile.role,
-      sessionId,
-      message,
-      currentCampaignId,
+    if (body?.stream === false) {
+      const result = await runCampaignChatTurn({
+        userId: profile.id,
+        userName: (sessionUser as any)?.name || profile.email,
+        userRole: profile.role,
+        sessionId,
+        message,
+        currentCampaignId,
+      });
+      return NextResponse.json(result);
+    }
+
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      async start(controller) {
+        const sendEvent = (obj: any) => {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+        };
+        try {
+          const result = await runCampaignChatTurn({
+            userId: profile.id,
+            userName: (sessionUser as any)?.name || profile.email,
+            userRole: profile.role,
+            sessionId,
+            message,
+            currentCampaignId,
+            onDelta: (chunk) => sendEvent({ type: "delta", text: chunk }),
+            onStatus: (text) => sendEvent({ type: "status", text }),
+          });
+          sendEvent({ type: "done", sessionId: result.sessionId });
+        } catch (err: any) {
+          sendEvent({ type: "error", error: err?.message || "Gagal memproses chat AI" });
+        } finally {
+          controller.close();
+        }
+      },
     });
 
-    return NextResponse.json(result);
+    return new Response(stream, {
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+      },
+    });
   } catch (err: any) {
     if (err instanceof AuthError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
