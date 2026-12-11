@@ -278,28 +278,30 @@
         color: #3730a3;
       }
 
-      /* Badge di daftar chat kiri (#pane-side) */
-      .tnt-chatlist-badge {
+      /* Badge Label Campaign ala WA Business di daftar chat kiri (#pane-side) */
+      .tnt-chatlist-labels {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        flex-wrap: wrap;
+        margin-top: 3px;
+        padding-bottom: 1px;
+      }
+      .tnt-wa-label-pill {
         display: inline-flex;
         align-items: center;
         gap: 3px;
-        margin-left: 6px;
         padding: 1px 6px;
-        border-radius: 999px;
-        font-size: 10px;
+        border-radius: 4px;
+        font-size: 9.5px;
         font-weight: 700;
-        background: #e0e7ff;
-        color: #3730a3;
-        vertical-align: middle;
-        flex-shrink: 0;
-      }
-      .tnt-chatlist-badge.warn {
-        background: #fee2e2;
-        color: #991b1b;
-      }
-      .tnt-chatlist-badge.done {
-        background: #dcfce7;
-        color: #166534;
+        letter-spacing: 0.2px;
+        text-transform: uppercase;
+        line-height: 1.35;
+        max-width: 150px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
     `;
     document.head.appendChild(style);
@@ -632,21 +634,45 @@
     });
   }
 
+  const LABEL_PALETTE = [
+    { bg: '#7c2d12', fg: '#ffedd5' }, // Coklat/Orange tua (mirip MACRO THE FACE)
+    { bg: '#991b1b', fg: '#fee2e2' }, // Merah tua (mirip FELAUFEE)
+    { bg: '#3f6212', fg: '#ecfccb' }, // Hijau zaitun (mirip THE FACE)
+    { bg: '#1e40af', fg: '#dbeafe' }, // Biru tua
+    { bg: '#6b21a8', fg: '#f3e8ff' }, // Ungu tua
+    { bg: '#0f766e', fg: '#ccfbf1' }, // Teal tua
+    { bg: '#854d0e', fg: '#fef9c3' }, // Amber tua
+  ];
+
+  function getLabelColor(name) {
+    let hash = 0;
+    const str = String(name || '');
+    for (let i = 0; i < str.length; i++) {
+      hash = (hash * 31 + str.charCodeAt(i)) >>> 0;
+    }
+    return LABEL_PALETTE[hash % LABEL_PALETTE.length];
+  }
+
   function decorateChatListBadges() {
     const paneSide = document.querySelector('#pane-side');
     if (!paneSide) return;
     ensureInpageStyles();
 
-    const rows = Array.from(paneSide.querySelectorAll('[data-testid="cell-frame-container"]'));
+    const rows = Array.from(
+      paneSide.querySelectorAll('[role="listitem"], [data-testid="cell-frame-container"]')
+    );
     const phonesToLookup = [];
 
     for (const row of rows) {
-      const titleEl = row.querySelector('[data-testid="cell-frame-title"]');
+      const titleEl =
+        row.querySelector('[data-testid="cell-frame-title"]') ||
+        row.querySelector('span[title][dir="auto"]') ||
+        row.querySelector('span[title]');
       if (!titleEl) continue;
 
       let phone = row.getAttribute('data-tnt-phone');
       if (!phone) {
-        const rawText = titleEl.textContent || '';
+        const rawText = titleEl.getAttribute('title') || titleEl.textContent || '';
         const match = rawText.match(/(\+?\d[\d\s\-().]{7,20}\d)/);
         if (!match) continue;
         phone = normalizePhone(match[1]);
@@ -662,24 +688,59 @@
         continue;
       }
 
-      if (!ctx.creator && !ctx.staging && (!ctx.waTags || ctx.waTags.length === 0)) continue;
+      // Kumpulkan label campaign: prioritaskan waTags + campaign approved di DB
+      const labelItems = [];
+      const seenNames = new Set();
 
-      let badge = row.querySelector('.tnt-chatlist-badge');
-      if (!badge) {
-        badge = document.createElement('span');
-        titleEl.appendChild(badge);
+      for (const t of ctx.waTags || []) {
+        const key = String(t.campaign_nama || '').trim().toUpperCase();
+        if (!key || seenNames.has(key)) continue;
+        seenNames.add(key);
+        labelItems.push({ name: t.campaign_nama, vtTxt: '' });
+      }
+      for (const c of ctx.dbCampaigns || []) {
+        if (c.approval !== 'approved' && labelItems.length >= 2) continue;
+        const key = String(c.campaign_nama || '').trim().toUpperCase();
+        if (!key || seenNames.has(key)) continue;
+        seenNames.add(key);
+        const target = Math.max(Number(c.qty_vt || 0), 2);
+        labelItems.push({
+          name: c.campaign_nama,
+          vtTxt: c.approval === 'approved' ? ` ${c.videos_count}/${target}` : '',
+        });
       }
 
-      const uname = ctx.creator ? `@${ctx.creator.username}` : ctx.staging ? `@${ctx.staging.username}` : '';
-      const firstCamp = ctx.dbCampaigns?.[0];
-      const vtTxt = firstCamp
-        ? ` • ${firstCamp.videos_count}/${Math.max(firstCamp.qty_vt || 0, 2)} VT`
-        : '';
-      const isDone = firstCamp && firstCamp.videos_count >= Math.max(firstCamp.qty_vt || 0, 2);
-      const cls = ctx.has_blacklist_warning ? 'warn' : isDone ? 'done' : '';
+      if (labelItems.length === 0) continue;
 
-      badge.className = `tnt-chatlist-badge ${cls}`;
-      badge.textContent = `${uname}${vtTxt}`.trim() || 'TNT';
+      // Cari container teks di bawah pesan terakhir (sejajar WA Business Labels)
+      const secondaryEl =
+        row.querySelector('[data-testid="cell-frame-secondary"]') ||
+        row.querySelector('div[role="gridcell"] > div:nth-child(2)') ||
+        titleEl.closest('div[role="gridcell"]')?.parentElement;
+
+      const hostContainer = secondaryEl?.parentElement || titleEl.parentElement?.parentElement;
+      if (!hostContainer) continue;
+
+      let labelRow = row.querySelector('.tnt-chatlist-labels');
+      if (!labelRow) {
+        labelRow = document.createElement('div');
+        labelRow.className = 'tnt-chatlist-labels';
+        hostContainer.appendChild(labelRow);
+      }
+
+      const visibleLabels = labelItems.slice(0, 3);
+      const extraCount = labelItems.length - visibleLabels.length;
+
+      labelRow.innerHTML =
+        visibleLabels
+          .map((item) => {
+            const col = getLabelColor(item.name);
+            return `<span class="tnt-wa-label-pill" style="background:${col.bg};color:${col.fg}" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}${escapeHtml(item.vtTxt)}</span>`;
+          })
+          .join('') +
+        (extraCount > 0
+          ? `<span class="tnt-wa-label-pill" style="background:#334155;color:#f8fafc">+${extraCount}</span>`
+          : '');
     }
 
     if (phonesToLookup.length > 0) {
