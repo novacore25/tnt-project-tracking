@@ -6,6 +6,7 @@ const STORAGE_KEYS = {
   QUEUE: 'tnt_wa_queue',
   QUEUE_INDEX: 'tnt_wa_queue_index',
   VT_CART: 'tnt_wa_vt_cart',
+  CAMPAIGNS: 'tnt_wa_campaigns',
 };
 
 const DEFAULT_BASE_URL = 'https://campaign.tntkreatif.com';
@@ -118,7 +119,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         case 'VERIFY_ME': {
           const data = await apiFetch('/api/wa-extension/me', { method: 'GET' });
-          await setStorage({ [STORAGE_KEYS.CACHED_USER]: data.user || null });
+          await setStorage({
+            [STORAGE_KEYS.CACHED_USER]: data.user || null,
+            [STORAGE_KEYS.CAMPAIGNS]: Array.isArray(data.campaigns) ? data.campaigns : [],
+          });
           sendResponse(data);
           return;
         }
@@ -143,9 +147,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         case 'GET_INPAGE_CONTEXT': {
           const cfg = await getConfig();
+          const st = await getStorage([STORAGE_KEYS.CAMPAIGNS]);
+          let campaigns = Array.isArray(st[STORAGE_KEYS.CAMPAIGNS]) ? st[STORAGE_KEYS.CAMPAIGNS] : [];
+          if (campaigns.length === 0) {
+            try {
+              const meData = await apiFetch('/api/wa-extension/me', { method: 'GET' });
+              campaigns = Array.isArray(meData.campaigns) ? meData.campaigns : [];
+              await setStorage({
+                [STORAGE_KEYS.CACHED_USER]: meData.user || null,
+                [STORAGE_KEYS.CAMPAIGNS]: campaigns,
+              });
+            } catch {
+              // Abaikan jika belum ada token
+            }
+          }
           const phone = String(message.phone || '').trim();
           if (!phone) {
-            sendResponse({ success: false, error: 'Nomor kosong.' });
+            sendResponse({ success: true, context: null, baseUrl: cfg.baseUrl, campaigns });
             return;
           }
           const data = await apiFetch('/api/wa-extension/lookup', {
@@ -153,7 +171,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             body: JSON.stringify({ phones: [phone] }),
           });
           const context = data?.contexts ? Object.values(data.contexts)[0] || null : null;
-          sendResponse({ success: true, context, baseUrl: cfg.baseUrl });
+          sendResponse({ success: true, context, baseUrl: cfg.baseUrl, campaigns });
+          return;
+        }
+
+        case 'LOOKUP_INPAGE_BATCH': {
+          const phones = Array.isArray(message.phones) ? message.phones.slice(0, 50) : [];
+          if (phones.length === 0) {
+            sendResponse({ success: true, contexts: {} });
+            return;
+          }
+          const data = await apiFetch('/api/wa-extension/lookup', {
+            method: 'POST',
+            body: JSON.stringify({ phones }),
+          });
+          sendResponse(data);
           return;
         }
 

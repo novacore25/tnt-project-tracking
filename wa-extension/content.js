@@ -3,8 +3,10 @@
   let lastActiveTargetPhone = null;
   let lastSnapshotSignature = '';
   let observerTimer = null;
+  let chatListTimer = null;
   let inpageCollapsed = false;
   let inpageBaseUrl = 'https://campaign.tntkreatif.com';
+  let inpageCampaigns = [];
   const inpageContextCache = {};
   const inpagePendingPhones = new Set();
 
@@ -35,20 +37,20 @@
     style.id = 'tnt-wa-inpage-style';
     style.textContent = `
       #tnt-wa-inpage-bar {
-        background: #f8fafc;
+        background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
         border-bottom: 1px solid #cbd5e1;
-        padding: 7px 14px;
+        padding: 9px 14px;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         font-size: 12px;
         color: #0f172a;
         z-index: 40;
         display: flex;
         flex-direction: column;
-        gap: 5px;
-        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+        gap: 7px;
+        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
       }
       #tnt-wa-inpage-bar.collapsed {
-        padding: 4px 14px;
+        padding: 5px 14px;
       }
       .tnt-bar-row {
         display: flex;
@@ -62,6 +64,25 @@
         align-items: center;
         gap: 6px;
         flex-wrap: wrap;
+      }
+      .tnt-avatar {
+        width: 24px;
+        height: 24px;
+        border-radius: 999px;
+        background: #4f46e5;
+        color: #fff;
+        font-size: 11px;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        overflow: hidden;
+      }
+      .tnt-avatar img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
       }
       .tnt-pill {
         display: inline-flex;
@@ -80,25 +101,225 @@
       .tnt-pill-dir-in { background: #fef3c7; color: #92400e; }
       .tnt-pill-dir-out { background: #dbeafe; color: #1e40af; }
       .tnt-pill-warn { background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; }
-      .tnt-pill-vt-chat { background: #dcfce7; color: #166534; border: 1px solid #bbf7d0; }
+      .tnt-pill-vt-chat {
+        background: #dcfce7;
+        color: #166534;
+        border: 1px solid #86efac;
+        cursor: pointer;
+      }
+      .tnt-pill-vt-chat:hover { background: #bbf7d0; }
       .tnt-pill-tag { background: #ede9fe; color: #5b21b6; border: 1px solid #ddd6fe; }
-      .tnt-pill-camp { background: #ffffff; color: #1e293b; border: 1px solid #cbd5e1; }
-      .tnt-pill-camp.done { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
-      .tnt-pill-camp.pending { background: #fffbeb; color: #92400e; border-color: #fde68a; }
+      .tnt-camp-cards {
+        display: flex;
+        align-items: stretch;
+        gap: 7px;
+        flex-wrap: wrap;
+        flex: 1;
+      }
+      .tnt-camp-card {
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        border-radius: 7px;
+        padding: 4px 8px;
+        min-width: 145px;
+        max-width: 220px;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+      .tnt-camp-card.done { border-color: #86efac; background: #f0fdf4; }
+      .tnt-camp-card-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        font-size: 10.5px;
+        font-weight: 700;
+        color: #1e293b;
+      }
+      .tnt-camp-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .tnt-camp-vt {
+        font-size: 10px;
+        font-weight: 700;
+        color: #4f46e5;
+        flex-shrink: 0;
+      }
+      .tnt-camp-card.done .tnt-camp-vt { color: #15803d; }
+      .tnt-prog-track {
+        width: 100%;
+        height: 4px;
+        background: #e2e8f0;
+        border-radius: 999px;
+        overflow: hidden;
+      }
+      .tnt-prog-fill {
+        height: 100%;
+        background: #4f46e5;
+        border-radius: 999px;
+      }
+      .tnt-camp-card.done .tnt-prog-fill { background: #16a34a; }
+      .tnt-camp-meta {
+        font-size: 9.5px;
+        color: #64748b;
+        display: flex;
+        justify-content: space-between;
+      }
+      .tnt-quick-tag-box {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        background: #f1f5f9;
+        padding: 3px 6px;
+        border-radius: 7px;
+        border: 1px solid #e2e8f0;
+      }
+      .tnt-inpage-select {
+        border: 1px solid #cbd5e1;
+        border-radius: 5px;
+        background: #fff;
+        font-size: 11px;
+        padding: 2px 5px;
+        color: #0f172a;
+        max-width: 145px;
+      }
       .tnt-meta-txt { font-size: 11px; color: #64748b; }
       .tnt-bar-btn {
         border: 1px solid #cbd5e1;
         background: #fff;
         color: #334155;
         border-radius: 6px;
-        padding: 2px 7px;
+        padding: 3px 8px;
         font-size: 11px;
         font-weight: 600;
         cursor: pointer;
       }
       .tnt-bar-btn:hover { background: #f1f5f9; }
+      .tnt-bar-btn.primary {
+        background: #4f46e5;
+        border-color: #4f46e5;
+        color: #fff;
+      }
+      .tnt-bar-btn.primary:hover { background: #4338ca; }
+
+      /* Quick Reply Strip di atas kotak ketik */
+      #tnt-wa-quickreply-bar {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        padding: 5px 12px;
+        background: #f8fafc;
+        border-top: 1px solid #e2e8f0;
+        overflow-x: auto;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        z-index: 30;
+      }
+      .tnt-qr-label {
+        font-size: 10.5px;
+        font-weight: 700;
+        color: #64748b;
+        white-space: nowrap;
+        margin-right: 2px;
+      }
+      .tnt-qr-chip {
+        border: 1px solid #cbd5e1;
+        background: #fff;
+        color: #1e293b;
+        border-radius: 999px;
+        padding: 3px 10px;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: all 0.12s ease;
+      }
+      .tnt-qr-chip:hover {
+        background: #eef2ff;
+        border-color: #6366f1;
+        color: #3730a3;
+      }
+
+      /* Badge di daftar chat kiri (#pane-side) */
+      .tnt-chatlist-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        margin-left: 6px;
+        padding: 1px 6px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 700;
+        background: #e0e7ff;
+        color: #3730a3;
+        vertical-align: middle;
+        flex-shrink: 0;
+      }
+      .tnt-chatlist-badge.warn {
+        background: #fee2e2;
+        color: #991b1b;
+      }
+      .tnt-chatlist-badge.done {
+        background: #dcfce7;
+        color: #166534;
+      }
     `;
     document.head.appendChild(style);
+  }
+
+  function buildQuickReplyMessage(key, ctx, snap) {
+    const nama = ctx?.creator?.display_name || ctx?.creator?.username || snap?.headerTitle || 'Kak';
+    const firstCamp = ctx?.dbCampaigns?.[0]?.campaign_nama || 'campaign ini';
+    const templates = {
+      va: `Halo ${nama}, mau follow up untuk checkout & nomor VA ${firstCamp} ya kak. Kalau sudah checkout bisa langsung infoin agar segera diproses tim kami 🙏`,
+      sampel: `Halo ${nama}, mau konfirmasi paket sampel ${firstCamp} apakah sudah diterima dengan baik kak? Kabari ya kalau sudah sampai 🙏`,
+      vt_all: `Halo ${nama}, mengingatkan untuk setoran 2 link VT ${firstCamp} ya kak. Jika sudah upload, boleh langsung kirim link-nya di chat ini agar tim kami catat 🙏`,
+      vt_one: `Halo ${nama}, terima kasih 1 VT ${firstCamp} sudah masuk! Ditunggu 1 link VT lagi ya kak, boleh langsung kirim di chat ini 🙏`,
+      overdue: `Halo ${nama}, kami follow up terkait kelanjutan VT ${firstCamp} yang melewati batas waktu. Mohon kabarnya ya kak apabila ada kendala 🙏`,
+    };
+    return templates[key] || templates.vt_all;
+  }
+
+  function renderQuickReplyBar(ctx, snap) {
+    const mainEl = document.querySelector('#main');
+    if (!mainEl) return;
+    const footerEl = mainEl.querySelector('footer');
+    if (!footerEl) return;
+
+    let qrBar = document.getElementById('tnt-wa-quickreply-bar');
+    if (!qrBar) {
+      qrBar = document.createElement('div');
+      qrBar.id = 'tnt-wa-quickreply-bar';
+      footerEl.insertAdjacentElement('beforebegin', qrBar);
+    }
+
+    const chips = [
+      { key: 'va', label: '💳 Reminder VA' },
+      { key: 'sampel', label: '📦 Cek Sampel/Resi' },
+      { key: 'vt_all', label: '🎬 Tagih 2 VT' },
+      { key: 'vt_one', label: '🎬 Kurang 1 VT' },
+      { key: 'overdue', label: '⏰ Overdue' },
+    ];
+
+    qrBar.innerHTML = `
+      <span class="tnt-qr-label">⚡ Template:</span>
+      ${chips.map((c) => `<button class="tnt-qr-chip" data-tnt-qr="${c.key}">${c.label}</button>`).join('')}
+    `;
+
+    qrBar.querySelectorAll('[data-tnt-qr]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const key = btn.getAttribute('data-tnt-qr');
+        const composeEl =
+          document.querySelector('#main footer [contenteditable="true"][data-tab]') ||
+          document.querySelector('footer [contenteditable="true"][data-lexical-editor="true"]') ||
+          document.querySelector('footer [contenteditable="true"]');
+        if (!composeEl) return;
+        const msg = buildQuickReplyMessage(key, ctx, snap);
+        await setEditableText(composeEl, msg);
+      });
+    });
   }
 
   function renderInpageBar(snap) {
@@ -107,6 +328,10 @@
     ensureInpageStyles();
 
     const phone = snap?.detectedPhone || lastActiveTargetPhone || null;
+    const ctx = phone ? inpageContextCache[phone] || null : null;
+
+    renderQuickReplyBar(ctx, snap);
+
     let bar = document.getElementById('tnt-wa-inpage-bar');
     if (!bar) {
       bar = document.createElement('div');
@@ -124,22 +349,26 @@
         <div class="tnt-bar-row">
           <div class="tnt-bar-left">
             <span class="tnt-pill tnt-pill-new">TNT CRM</span>
-            <span class="tnt-meta-txt">Nomor WA belum terdeteksi — pilih dari antrean Side Panel untuk tampilkan tag.</span>
+            <span class="tnt-meta-txt">Nomor WA belum terdeteksi — pilih dari antrean Side Panel untuk tampilkan profil &amp; tag.</span>
           </div>
         </div>
       `;
       return;
     }
 
-    const ctx = inpageContextCache[phone] || null;
     const isLoading = inpagePendingPhones.has(phone) && !ctx;
 
-    // Identitas kreator
+    // Avatar + Identitas
+    let avatarHtml = '';
     let identityHtml = '';
     if (isLoading) {
       identityHtml = `<span class="tnt-pill tnt-pill-new">Memuat DB TNT (+${escapeHtml(phone)})...</span>`;
     } else if (ctx?.creator) {
       const cr = ctx.creator;
+      const initials = (cr.display_name || cr.username || 'K').slice(0, 2).toUpperCase();
+      avatarHtml = cr.avatar_url
+        ? `<span class="tnt-avatar"><img src="${escapeHtml(cr.avatar_url)}" alt="" /></span>`
+        : `<span class="tnt-avatar">${escapeHtml(initials)}</span>`;
       const url = `${inpageBaseUrl}/creator-pool/${cr.id}`;
       const displayLabel = cr.display_name ? ` (${cr.display_name})` : '';
       identityHtml = `<a class="tnt-pill tnt-pill-user" href="${escapeHtml(url)}" target="_blank">@${escapeHtml(cr.username)}${escapeHtml(displayLabel)} ↗</a>`;
@@ -149,7 +378,6 @@
       identityHtml = `<span class="tnt-pill tnt-pill-new">Kreator Baru (+${escapeHtml(phone)})</span>`;
     }
 
-    // Arah chat & info PIC terakhir
     const lastDir = snap?.lastDirection || ctx?.last_wa_info?.direction || null;
     const dirHtml =
       lastDir === 'in'
@@ -158,10 +386,10 @@
           ? '<span class="tnt-pill tnt-pill-dir-out">Menunggu Kreator</span>'
           : '';
 
-    const vtCountInChat = snap?.detectedTikTokLinks?.length || 0;
+    const vtLinks = snap?.detectedTikTokLinks || [];
     const vtChatHtml =
-      vtCountInChat > 0
-        ? `<span class="tnt-pill tnt-pill-vt-chat">🎬 ${vtCountInChat} Link VT di Chat</span>`
+      vtLinks.length > 0
+        ? `<button class="tnt-pill tnt-pill-vt-chat" data-tnt-act="quick-save-vt" title="Klik untuk simpan link VT terbaru ke campaign yang dipilih">🎬 ${vtLinks.length} Link VT (Klik Simpan)</button>`
         : '';
 
     const warnHtml =
@@ -173,30 +401,78 @@
       ? `<span class="tnt-meta-txt">PIC: ${escapeHtml(ctx.last_wa_info.pic_name)}${ctx.last_wa_info.wa_account ? ` (${escapeHtml(ctx.last_wa_info.wa_account)})` : ''}</span>`
       : '';
 
-    // Baris 2: Tag WA + Campaign DB
-    const tagPills = (ctx?.waTags || []).map((t) => {
-      const stLabel = INPAGE_STATUS_LABELS[t.status_followup] || t.status_followup;
-      const titleAttr = t.notes ? ` title="${escapeHtml(t.notes)}"` : '';
-      return `<span class="tnt-pill tnt-pill-tag"${titleAttr}>🏷️ ${escapeHtml(t.campaign_nama)}: ${escapeHtml(stLabel)}</span>`;
-    });
+    // Campaign Cards dengan Progress Bar
+    const campCardsHtml = (ctx?.dbCampaigns || [])
+      .map((c) => {
+        const target = Math.max(Number(c.qty_vt || 0), 2);
+        const count = Number(c.videos_count || 0);
+        const pct = Math.min(100, Math.round((count / target) * 100));
+        const isDone = count >= target;
+        return `
+          <div class="tnt-camp-card ${isDone ? 'done' : ''}">
+            <div class="tnt-camp-card-top">
+              <span class="tnt-camp-name" title="${escapeHtml(c.campaign_nama)}">${escapeHtml(c.campaign_nama)}</span>
+              <span class="tnt-camp-vt">${count}/${target} VT</span>
+            </div>
+            <div class="tnt-prog-track"><div class="tnt-prog-fill" style="width:${pct}%"></div></div>
+            <div class="tnt-camp-meta">
+              <span>${escapeHtml(c.approval)}</span>
+              ${c.sample_progress ? `<span>${escapeHtml(c.sample_progress)}</span>` : ''}
+            </div>
+          </div>
+        `;
+      })
+      .join('');
 
-    const campPills = (ctx?.dbCampaigns || []).map((c) => {
-      const target = Math.max(Number(c.qty_vt || 0), 2);
-      const isDone = Number(c.videos_count || 0) >= target;
-      const cls = isDone ? 'done' : c.approval === 'pending' ? 'pending' : '';
-      return `<span class="tnt-pill tnt-pill-camp ${cls}">${escapeHtml(c.campaign_nama)} • ${c.videos_count}/${target} VT (${escapeHtml(c.approval)})</span>`;
-    });
+    const tagPillsHtml = (ctx?.waTags || [])
+      .map((t) => {
+        const stLabel = INPAGE_STATUS_LABELS[t.status_followup] || t.status_followup;
+        const titleAttr = t.notes ? ` title="${escapeHtml(t.notes)}"` : '';
+        return `<span class="tnt-pill tnt-pill-tag"${titleAttr}>🏷️ ${escapeHtml(t.campaign_nama)}: ${escapeHtml(stLabel)}</span>`;
+      })
+      .join('');
 
-    const row2Items = [...tagPills, ...campPills];
-    const row2Html =
-      !inpageCollapsed && row2Items.length > 0
-        ? `<div class="tnt-bar-row"><div class="tnt-bar-left">${row2Items.join('')}</div></div>`
+    // Quick Tagging Controls
+    const tagCampaignList =
+      inpageCampaigns.length > 0
+        ? inpageCampaigns
+        : (ctx?.dbCampaigns || []).map((c) => ({ id: c.campaign_id, nama: c.campaign_nama }));
+
+    const campOptionsHtml = tagCampaignList
+      .map((c) => `<option value="${c.id}">${escapeHtml(c.nama)}</option>`)
+      .join('');
+
+    const statusOptionsHtml = Object.entries(INPAGE_STATUS_LABELS)
+      .map(([val, lbl]) => `<option value="${val}">${escapeHtml(lbl)}</option>`)
+      .join('');
+
+    const quickTagBoxHtml =
+      tagCampaignList.length > 0
+        ? `
+        <div class="tnt-quick-tag-box">
+          <select class="tnt-inpage-select" data-tnt-tag="campaign">
+            <option value="">-- Campaign --</option>
+            ${campOptionsHtml}
+          </select>
+          <select class="tnt-inpage-select" data-tnt-tag="status">
+            ${statusOptionsHtml}
+          </select>
+          <button class="tnt-bar-btn primary" data-tnt-act="quick-tag">Simpan Tag</button>
+        </div>`
         : '';
+
+    const row2Html = !inpageCollapsed
+      ? `
+        ${campCardsHtml || tagPillsHtml ? `<div class="tnt-bar-row"><div class="tnt-camp-cards">${campCardsHtml}${tagPillsHtml}</div></div>` : ''}
+        ${quickTagBoxHtml ? `<div class="tnt-bar-row"><div class="tnt-bar-left">${quickTagBoxHtml}</div><span class="tnt-meta-txt" data-tnt-feedback></span></div>` : ''}
+      `
+      : '';
 
     bar.className = inpageCollapsed ? 'collapsed' : '';
     bar.innerHTML = `
       <div class="tnt-bar-row">
         <div class="tnt-bar-left">
+          ${avatarHtml}
           ${identityHtml}
           ${dirHtml}
           ${vtChatHtml}
@@ -211,6 +487,12 @@
       ${row2Html}
     `;
 
+    // Pre-select campaign pertama dari dbCampaigns jika ada
+    const campSel = bar.querySelector('[data-tnt-tag="campaign"]');
+    if (campSel && ctx?.dbCampaigns?.[0]?.campaign_id) {
+      campSel.value = String(ctx.dbCampaigns[0].campaign_id);
+    }
+
     bar.querySelector('[data-tnt-act="refresh"]')?.addEventListener('click', () => {
       delete inpageContextCache[phone];
       fetchInpageContext(phone, true);
@@ -218,6 +500,68 @@
     bar.querySelector('[data-tnt-act="toggle"]')?.addEventListener('click', () => {
       inpageCollapsed = !inpageCollapsed;
       renderInpageBar(snap);
+    });
+    bar.querySelector('[data-tnt-act="quick-tag"]')?.addEventListener('click', () => {
+      const campaignId = Number(bar.querySelector('[data-tnt-tag="campaign"]')?.value || 0);
+      const statusFollowup = bar.querySelector('[data-tnt-tag="status"]')?.value || 'follow_up_vt';
+      const fb = bar.querySelector('[data-tnt-feedback]');
+      if (!campaignId) {
+        if (fb) fb.textContent = 'Pilih campaign dulu!';
+        return;
+      }
+      if (fb) fb.textContent = 'Menyimpan...';
+      chrome.runtime.sendMessage(
+        {
+          type: 'SAVE_WA_TAG',
+          phone,
+          campaignId,
+          statusFollowup,
+          lastChatDirection: snap?.lastDirection || null,
+          lastChatAt: snap?.lastSentAtIso || null,
+        },
+        (res) => {
+          if (res?.success) {
+            if (res.context) inpageContextCache[phone] = res.context;
+            renderInpageBar(extractActiveChatSnapshot());
+            decorateChatListBadges();
+          } else if (fb) {
+            fb.textContent = res?.error || 'Gagal simpan';
+          }
+        }
+      );
+    });
+
+    bar.querySelector('[data-tnt-act="quick-save-vt"]')?.addEventListener('click', () => {
+      const latestVt = vtLinks[vtLinks.length - 1];
+      if (!latestVt) return;
+      const campaignId =
+        Number(bar.querySelector('[data-tnt-tag="campaign"]')?.value || 0) ||
+        ctx?.dbCampaigns?.find((c) => c.videos_count < Math.max(c.qty_vt, 2))?.campaign_id ||
+        ctx?.dbCampaigns?.[0]?.campaign_id ||
+        0;
+      const fb = bar.querySelector('[data-tnt-feedback]');
+      if (!campaignId) {
+        if (fb) fb.textContent = 'Pilih campaign di dropdown dulu untuk simpan VT!';
+        return;
+      }
+      if (fb) fb.textContent = 'Menyimpan VT...';
+      chrome.runtime.sendMessage(
+        {
+          type: 'SAVE_TIKTOK_VT',
+          campaignId,
+          phone,
+          linkVideo: latestVt.url,
+        },
+        (res) => {
+          if (res?.success) {
+            if (res.context) inpageContextCache[phone] = res.context;
+            renderInpageBar(extractActiveChatSnapshot());
+            decorateChatListBadges();
+          } else if (fb) {
+            fb.textContent = res?.error || 'Gagal simpan VT';
+          }
+        }
+      );
     });
   }
 
@@ -230,10 +574,74 @@
       inpagePendingPhones.delete(phone);
       if (res?.success) {
         if (res.baseUrl) inpageBaseUrl = res.baseUrl;
+        if (Array.isArray(res.campaigns) && res.campaigns.length > 0) inpageCampaigns = res.campaigns;
         if (res.context) inpageContextCache[phone] = res.context;
       }
       renderInpageBar(extractActiveChatSnapshot());
     });
+  }
+
+  function decorateChatListBadges() {
+    const paneSide = document.querySelector('#pane-side');
+    if (!paneSide) return;
+    ensureInpageStyles();
+
+    const rows = Array.from(paneSide.querySelectorAll('[data-testid="cell-frame-container"]'));
+    const phonesToLookup = [];
+
+    for (const row of rows) {
+      const titleEl = row.querySelector('[data-testid="cell-frame-title"]');
+      if (!titleEl) continue;
+
+      let phone = row.getAttribute('data-tnt-phone');
+      if (!phone) {
+        const rawText = titleEl.textContent || '';
+        const match = rawText.match(/(\+?\d[\d\s\-().]{7,20}\d)/);
+        if (!match) continue;
+        phone = normalizePhone(match[1]);
+        if (!phone) continue;
+        row.setAttribute('data-tnt-phone', phone);
+      }
+
+      const ctx = inpageContextCache[phone];
+      if (!ctx) {
+        if (!inpagePendingPhones.has(phone)) {
+          phonesToLookup.push(phone);
+        }
+        continue;
+      }
+
+      if (!ctx.creator && !ctx.staging && (!ctx.waTags || ctx.waTags.length === 0)) continue;
+
+      let badge = row.querySelector('.tnt-chatlist-badge');
+      if (!badge) {
+        badge = document.createElement('span');
+        titleEl.appendChild(badge);
+      }
+
+      const uname = ctx.creator ? `@${ctx.creator.username}` : ctx.staging ? `@${ctx.staging.username}` : '';
+      const firstCamp = ctx.dbCampaigns?.[0];
+      const vtTxt = firstCamp
+        ? ` • ${firstCamp.videos_count}/${Math.max(firstCamp.qty_vt || 0, 2)} VT`
+        : '';
+      const isDone = firstCamp && firstCamp.videos_count >= Math.max(firstCamp.qty_vt || 0, 2);
+      const cls = ctx.has_blacklist_warning ? 'warn' : isDone ? 'done' : '';
+
+      badge.className = `tnt-chatlist-badge ${cls}`;
+      badge.textContent = `${uname}${vtTxt}`.trim() || 'TNT';
+    }
+
+    if (phonesToLookup.length > 0) {
+      const batch = Array.from(new Set(phonesToLookup)).slice(0, 40);
+      batch.forEach((p) => inpagePendingPhones.add(p));
+      chrome.runtime.sendMessage({ type: 'LOOKUP_INPAGE_BATCH', phones: batch }, (res) => {
+        batch.forEach((p) => inpagePendingPhones.delete(p));
+        if (res?.success && res.contexts) {
+          Object.assign(inpageContextCache, res.contexts);
+          decorateChatListBadges();
+        }
+      });
+    }
   }
 
   function sleep(ms) {
@@ -582,22 +990,27 @@
     clearTimeout(observerTimer);
     observerTimer = setTimeout(() => {
       const snap = extractActiveChatSnapshot();
-      if (!snap.hasOpenChat) return;
+      if (snap.hasOpenChat) {
+        if (snap.detectedPhone) {
+          fetchInpageContext(snap.detectedPhone, false);
+        }
+        renderInpageBar(snap);
 
-      if (snap.detectedPhone) {
-        fetchInpageContext(snap.detectedPhone, false);
+        const sig = `${snap.detectedPhone || ''}|${snap.headerTitle || ''}|${snap.inboundCount}|${snap.outboundCount}|${snap.lastMessagePreview || ''}|${(snap.detectedTikTokLinks || []).length}`;
+        if (sig !== lastSnapshotSignature) {
+          lastSnapshotSignature = sig;
+          chrome.runtime.sendMessage({
+            type: 'WA_CHAT_UPDATED',
+            snapshot: snap,
+          }).catch(() => {});
+        }
       }
-      renderInpageBar(snap);
-
-      const sig = `${snap.detectedPhone || ''}|${snap.headerTitle || ''}|${snap.inboundCount}|${snap.outboundCount}|${snap.lastMessagePreview || ''}|${(snap.detectedTikTokLinks || []).length}`;
-      if (sig === lastSnapshotSignature) return;
-      lastSnapshotSignature = sig;
-
-      chrome.runtime.sendMessage({
-        type: 'WA_CHAT_UPDATED',
-        snapshot: snap,
-      }).catch(() => {});
     }, 650);
+
+    clearTimeout(chatListTimer);
+    chatListTimer = setTimeout(() => {
+      decorateChatListBadges();
+    }, 1200);
   }
 
   const domObserver = new MutationObserver(() => {
@@ -606,6 +1019,7 @@
 
   if (document.body) {
     domObserver.observe(document.body, { childList: true, subtree: true });
+    setTimeout(decorateChatListBadges, 1500);
   }
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
