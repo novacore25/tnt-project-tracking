@@ -1,0 +1,307 @@
+const STORAGE_KEYS = {
+  BASE_URL: 'tnt_wa_base_url',
+  PIC_TOKEN: 'tnt_wa_pic_token',
+  CACHED_USER: 'tnt_wa_cached_user',
+  WA_ACCOUNT_LABEL: 'tnt_wa_account_label',
+  QUEUE: 'tnt_wa_queue',
+  QUEUE_INDEX: 'tnt_wa_queue_index',
+  VT_CART: 'tnt_wa_vt_cart',
+};
+
+const DEFAULT_BASE_URL = 'https://campaign.tntkreatif.com';
+
+// Buka Side Panel otomatis saat ikon ekstensi diklik
+if (chrome.sidePanel && chrome.sidePanel.setPanelBehavior) {
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+}
+
+function getStorage(keys) {
+  return new Promise((resolve) => {
+    chrome.storage.local.get(keys, (res) => resolve(res || {}));
+  });
+}
+
+function setStorage(obj) {
+  return new Promise((resolve) => {
+    chrome.storage.local.set(obj, () => resolve());
+  });
+}
+
+async function getConfig() {
+  const res = await getStorage([
+    STORAGE_KEYS.BASE_URL,
+    STORAGE_KEYS.PIC_TOKEN,
+    STORAGE_KEYS.CACHED_USER,
+    STORAGE_KEYS.WA_ACCOUNT_LABEL,
+  ]);
+  return {
+    baseUrl: (res[STORAGE_KEYS.BASE_URL] || DEFAULT_BASE_URL).replace(/\/+$/, ''),
+    picToken: (res[STORAGE_KEYS.PIC_TOKEN] || '').trim(),
+    cachedUser: res[STORAGE_KEYS.CACHED_USER] || null,
+    waAccountLabel: (res[STORAGE_KEYS.WA_ACCOUNT_LABEL] || '').trim(),
+  };
+}
+
+async function apiFetch(path, options = {}) {
+  const { baseUrl, picToken } = await getConfig();
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(options.headers || {}),
+  };
+  if (picToken) {
+    headers['Authorization'] = `Bearer ${picToken}`;
+  }
+
+  const response = await fetch(`${baseUrl}${path}`, {
+    ...options,
+    headers,
+    credentials: picToken ? 'omit' : 'include',
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const err = new Error(data?.error || `HTTP ${response.status}`);
+    err.status = response.status;
+    throw err;
+  }
+  return data;
+}
+
+async function findWhatsAppTab() {
+  const tabs = await chrome.tabs.query({ url: ['https://web.whatsapp.com/*'] });
+  if (!tabs || tabs.length === 0) return null;
+  const activeTab = tabs.find((t) => t.active);
+  return activeTab || tabs[0];
+}
+
+async function sendToWhatsAppTab(payload) {
+  const tab = await findWhatsAppTab();
+  if (!tab || !tab.id) {
+    return { success: false, error: 'Tab WhatsApp Web (web.whatsapp.com) belum terbuka.' };
+  }
+  try {
+    const res = await chrome.tabs.sendMessage(tab.id, payload);
+    return res || { success: true };
+  } catch (err) {
+    return {
+      success: false,
+      error: 'Gagal berkomunikasi dengan WhatsApp Web. Coba refresh tab web.whatsapp.com.',
+    };
+  }
+}
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  (async () => {
+    try {
+      switch (message.type) {
+        case 'GET_CONFIG': {
+          const cfg = await getConfig();
+          sendResponse({ success: true, config: cfg });
+          return;
+        }
+
+        case 'SAVE_CONFIG': {
+          const patch = {};
+          if (typeof message.baseUrl === 'string') {
+            patch[STORAGE_KEYS.BASE_URL] = message.baseUrl.trim().replace(/\/+$/, '') || DEFAULT_BASE_URL;
+          }
+          if (typeof message.picToken === 'string') {
+            patch[STORAGE_KEYS.PIC_TOKEN] = message.picToken.trim();
+          }
+          if (typeof message.waAccountLabel === 'string') {
+            patch[STORAGE_KEYS.WA_ACCOUNT_LABEL] = message.waAccountLabel.trim();
+          }
+          await setStorage(patch);
+          sendResponse({ success: true });
+          return;
+        }
+
+        case 'VERIFY_ME': {
+          const data = await apiFetch('/api/wa-extension/me', { method: 'GET' });
+          await setStorage({ [STORAGE_KEYS.CACHED_USER]: data.user || null });
+          sendResponse(data);
+          return;
+        }
+
+        case 'LOOKUP_PHONES': {
+          const data = await apiFetch('/api/wa-extension/lookup', {
+            method: 'POST',
+            body: JSON.stringify({ phones: message.phones || [] }),
+          });
+          sendResponse(data);
+          return;
+        }
+
+        case 'FETCH_CAMPAIGN_QUEUE': {
+          const qs = new URLSearchParams({
+            campaignId: String(message.campaignId || ''),
+            approval: String(message.approval || 'all'),
+            vtFilter: String(message.vtFilter || 'all'),
+            claimMode: String(message.claimMode || 'all'),
+            cooldownHours: String(message.cooldownHours || 0),
+          });
+          const data = await apiFetch(`/api/wa-extension/campaign-queue?${qs.toString()}`, {
+            method: 'GET',
+          });
+          sendResponse(data);
+          return;
+        }
+
+        case 'CLAIM_CAMPAIGN_QUEUE': {
+          const data = await apiFetch('/api/wa-extension/claim', {
+            method: 'POST',
+            body: JSON.stringify({
+              action: message.action || 'claim',
+              campaignId: message.campaignId,
+              limit: message.limit,
+              approval: message.approval,
+              vtFilter: message.vtFilter,
+              cooldownHours: message.cooldownHours,
+              campaignCreatorIds: message.campaignCreatorIds,
+            }),
+          });
+          sendResponse(data);
+          return;
+        }
+
+        case 'RESOLVE_TIKTOK_VT': {
+          const data = await apiFetch('/api/wa-extension/resolve-vt', {
+            method: 'POST',
+            body: JSON.stringify({ url: message.url }),
+          });
+          sendResponse(data);
+          return;
+        }
+
+        case 'SAVE_TIKTOK_VT': {
+          const data = await apiFetch('/api/wa-extension/save-vt', {
+            method: 'POST',
+            body: JSON.stringify({
+              campaignId: message.campaignId,
+              campaignCreatorId: message.campaignCreatorId || null,
+              phone: message.phone || null,
+              linkVideo: message.linkVideo,
+              contentUid: message.contentUid || null,
+            }),
+          });
+          sendResponse(data);
+          return;
+        }
+
+        case 'GET_VT_CART': {
+          const res = await getStorage([STORAGE_KEYS.VT_CART]);
+          sendResponse({ success: true, items: Array.isArray(res[STORAGE_KEYS.VT_CART]) ? res[STORAGE_KEYS.VT_CART] : [] });
+          return;
+        }
+
+        case 'SAVE_VT_CART': {
+          await setStorage({ [STORAGE_KEYS.VT_CART]: Array.isArray(message.items) ? message.items : [] });
+          sendResponse({ success: true });
+          return;
+        }
+
+        case 'WA_INSERT_DRAFT': {
+          const res = await sendToWhatsAppTab({
+            type: 'INSERT_DRAFT_TEXT',
+            text: message.text || '',
+          });
+          sendResponse(res);
+          return;
+        }
+
+        case 'SAVE_WA_TAG': {
+          const cfg = await getConfig();
+          const data = await apiFetch('/api/wa-extension/tags', {
+            method: 'POST',
+            body: JSON.stringify({
+              phone: message.phone,
+              campaignId: message.campaignId,
+              statusFollowup: message.statusFollowup,
+              notes: message.notes,
+              waAccount: message.waAccount || cfg.waAccountLabel || 'WA Web',
+              lastChatDirection: message.lastChatDirection || null,
+              lastChatAt: message.lastChatAt || null,
+            }),
+          });
+          sendResponse(data);
+          return;
+        }
+
+        case 'DELETE_WA_TAG': {
+          const qs = new URLSearchParams();
+          if (message.id) qs.set('id', String(message.id));
+          if (message.phone) qs.set('phone', String(message.phone));
+          if (message.campaignId) qs.set('campaignId', String(message.campaignId));
+          const data = await apiFetch(`/api/wa-extension/tags?${qs.toString()}`, {
+            method: 'DELETE',
+          });
+          sendResponse(data);
+          return;
+        }
+
+        case 'SYNC_WA_MESSAGES': {
+          const cfg = await getConfig();
+          const data = await apiFetch('/api/wa-extension/messages', {
+            method: 'POST',
+            body: JSON.stringify({
+              phone: message.phone,
+              waAccount: message.waAccount || cfg.waAccountLabel || 'WA Web',
+              messages: message.messages || [],
+            }),
+          });
+          sendResponse(data);
+          return;
+        }
+
+        case 'WA_OPEN_CHAT': {
+          const res = await sendToWhatsAppTab({
+            type: 'OPEN_CHAT_BY_PHONE',
+            phone: message.phone,
+          });
+          sendResponse(res);
+          return;
+        }
+
+        case 'WA_READ_ACTIVE_CHAT': {
+          const res = await sendToWhatsAppTab({ type: 'READ_ACTIVE_CHAT' });
+          sendResponse(res);
+          return;
+        }
+
+        case 'WA_CHECK_QUEUE_BATCH': {
+          const res = await sendToWhatsAppTab({
+            type: 'CHECK_QUEUE_BATCH',
+            phones: message.phones || [],
+          });
+          sendResponse(res);
+          return;
+        }
+
+        case 'WA_STOP_CHECK_QUEUE': {
+          const res = await sendToWhatsAppTab({ type: 'STOP_CHECK_QUEUE' });
+          sendResponse(res);
+          return;
+        }
+
+        case 'WA_CHAT_UPDATED':
+        case 'WA_QUEUE_CHECK_PROGRESS': {
+          // Teruskan event dari content script ke side panel yang terbuka
+          chrome.runtime.sendMessage(message).catch(() => {});
+          sendResponse({ ok: true });
+          return;
+        }
+
+        default:
+          sendResponse({ success: false, error: 'Aksi tidak dikenal.' });
+      }
+    } catch (err) {
+      sendResponse({
+        success: false,
+        error: err?.message || 'Terjadi kesalahan.',
+        status: err?.status || 500,
+      });
+    }
+  })();
+
+  return true;
+});

@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TNT WA Follow-Up & Tagging</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Connection Banner -->
+    <header class="top-banner">
+      <div class="brand-row">
+        <div class="brand-left">
+          <div class="status-dot" id="connDot" title="Status Koneksi"></div>
+          <div>
+            <div class="brand-title">TNT WA Follow-Up</div>
+            <div class="brand-sub" id="connUserText">Memeriksa koneksi ke TNT DB...</div>
+          </div>
+        </div>
+        <button class="icon-btn" id="btnToggleSettings" title="Pengaturan Token & Akun WA">
+          ⚙️
+        </button>
+      </div>
+      <div class="conn-meta-row" id="connMetaRow">
+        <span class="meta-pill meta-db" id="connTargetBadge">TNT DB (campaign.tntkreatif.com)</span>
+        <span class="meta-pill meta-wa" id="connWaBadge">WA: Belum Diisi</span>
+      </div>
+    </header>
+
+    <!-- Settings Drawer (Collapsible) -->
+    <section class="card settings-panel hidden" id="settingsPanel">
+      <div class="card-header">
+        <h3>Pengaturan Profil Chrome Ini</h3>
+        <button class="text-btn" id="btnCloseSettings">Tutup</button>
+      </div>
+      <div class="form-stack">
+        <label class="field-label">
+          <span>Label / Nomor WA Profil Ini</span>
+          <input type="text" id="inputWaAccount" placeholder="Contoh: WA Kantor 1 (0812xxx)" />
+          <small class="field-hint">Tercatat pada setiap tag &amp; histori chat yang Anda sinkronkan.</small>
+        </label>
+        <label class="field-label">
+          <span>Token PIC (dari Menu Unduh Ekstensi Web TNT)</span>
+          <input type="password" id="inputPicToken" placeholder="tnt_wa_xxxxxxxxxxxxxxxx..." />
+          <small class="field-hint">Disimpan di Chrome Profile ini saja. Kosongkan jika sudah login TNT di browser yang sama.</small>
+        </label>
+        <label class="field-label">
+          <span>Server TNT</span>
+          <select id="inputBaseUrl">
+            <option value="https://campaign.tntkreatif.com">Production (campaign.tntkreatif.com)</option>
+            <option value="http://localhost:3000">Local Dev (localhost:3000)</option>
+          </select>
+        </label>
+        <div class="btn-row">
+          <button class="btn btn-primary flex-1" id="btnSaveSettings">Simpan &amp; Tes Koneksi</button>
+        </div>
+        <div class="alert hidden" id="settingsAlert"></div>
+      </div>
+    </section>
+
+    <!-- Queue Section -->
+    <section class="card">
+      <div class="card-header">
+        <h3>Antrean Nomor Follow-Up</h3>
+        <span class="badge-count" id="queueProgressBadge">0 / 0</span>
+      </div>
+
+      <div class="segmented-tabs">
+        <button class="tab-btn active" data-tab="paste" id="tabPaste">Paste Nomor</button>
+        <button class="tab-btn" data-tab="campaign" id="tabCampaign">Tarik Campaign TNT</button>
+      </div>
+
+      <!-- Mode Paste Manual -->
+      <div class="tab-pane" id="panePaste">
+        <textarea
+          id="inputPasteNumbers"
+          rows="3"
+          placeholder="Paste nomor WA dari catatan/Excel di sini (0812..., +62..., atau Nama | 0812...)"></textarea>
+        <div class="btn-row mt-8">
+          <button class="btn btn-primary flex-1" id="btnLoadPaste">Muat &amp; Cocokkan DB</button>
+          <button class="btn btn-ghost" id="btnClearQueue" title="Kosongkan antrean">Reset</button>
+        </div>
+      </div>
+
+      <!-- Mode Tarik Campaign -->
+      <div class="tab-pane hidden" id="paneCampaign">
+        <div class="form-stack">
+          <select id="selectQueueCampaign">
+            <option value="">-- Pilih Campaign TNT --</option>
+          </select>
+          <div class="btn-row">
+            <select id="selectQueueApproval" class="flex-1">
+              <option value="all">Semua Approval</option>
+              <option value="approved">Approved Saja</option>
+              <option value="pending">Pending Saja</option>
+            </select>
+            <select id="selectQueueVtFilter" class="flex-1">
+              <option value="incomplete">Belum Lengkap (&lt; Target VT)</option>
+              <option value="0">0 VT Saja</option>
+              <option value="1">1 VT Saja (Kurang 1)</option>
+              <option value="all">Semua Progres VT</option>
+            </select>
+          </div>
+          <div class="btn-row">
+            <select id="selectQueueClaimMode" class="flex-1">
+              <option value="all">Semua Antrean</option>
+              <option value="unclaimed">Belum Diambil PIC</option>
+              <option value="mine">Antrean Saya (Terkunci)</option>
+            </select>
+            <select id="selectQueueCooldown" class="flex-1">
+              <option value="0">Semua Waktu</option>
+              <option value="24">Lewati Chat &lt; 24 Jam</option>
+              <option value="48">Lewati Chat &lt; 48 Jam</option>
+            </select>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary flex-1" id="btnLoadCampaignQueue">Tarik List</button>
+            <button class="btn btn-outline" id="btnClaimBatch" title="Kunci 20 antrean teratas untuk Anda selama 4 jam">🔒 Ambil 20</button>
+            <button class="btn btn-ghost" id="btnReleaseClaim" title="Lepas kunci antrean saya di campaign ini">🔓</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Next / Prev Controls -->
+      <div class="nav-controls mt-10">
+        <button class="btn btn-secondary" id="btnPrev" disabled>◀ Prev</button>
+        <button class="btn btn-emerald flex-1" id="btnNext" disabled>Next ▶</button>
+        <button class="btn btn-outline" id="btnCheckQueue" disabled title="Cek status chat via search WA Web">Cek</button>
+      </div>
+
+      <div class="check-progress hidden" id="checkProgressRow">
+        <span id="checkProgressText">Mengecek antrean...</span>
+        <button class="text-btn danger" id="btnStopCheck">Stop</button>
+      </div>
+
+      <!-- Queue List -->
+      <div class="queue-list" id="queueList">
+        <div class="empty-state">Belum ada antrean. Paste nomor atau tarik dari Campaign TNT.</div>
+      </div>
+    </section>
+
+    <!-- Active Chat Context & Tagging Section -->
+    <section class="card" id="activeContextCard">
+      <div class="card-header">
+        <div>
+          <h3 id="activeTitle">Chat Aktif</h3>
+          <div class="sub-phone" id="activePhoneText">Klik nomor di antrean atau buka chat di WA Web</div>
+        </div>
+        <button class="btn btn-xs btn-outline" id="btnManualSyncChat" title="Baca & simpan 10 inbound + 10 outbound terbaru">
+          ↻ Sync Chat
+        </button>
+      </div>
+
+      <!-- Status Chat & Sync Info -->
+      <div class="chat-status-bar hidden" id="chatStatusBar">
+        <span class="pill" id="chatDirectionPill">-</span>
+        <span class="sync-info" id="chatSyncInfo">Belum disinkronkan</span>
+      </div>
+
+      <!-- Warning Blacklist / Ghosting -->
+      <div class="warning-banner hidden" id="blacklistBanner"></div>
+
+      <!-- Info WA Terakhir Lintas Akun + Toggle Histori DB -->
+      <div class="last-wa-bar hidden" id="lastWaBanner">
+        <span id="lastWaText">-</span>
+        <button class="text-btn" id="btnToggleDbMessages">Lihat Histori DB</button>
+      </div>
+      <div class="db-messages-box hidden" id="dbMessagesBox"></div>
+
+      <!-- DB Creator Match Box -->
+      <div class="db-box" id="dbCreatorBox">
+        <div class="empty-state small">Pilih nomor atau buka chat untuk mencocokkan ke Database TNT.</div>
+      </div>
+
+      <!-- Quick Reply Template -->
+      <div class="quick-reply-box" id="quickReplyBox">
+        <div class="section-divider">
+          <span>Quick Reply Follow-Up</span>
+          <span class="hint-text">Isi ke kolom chat</span>
+        </div>
+        <div class="btn-row">
+          <select id="selectQuickReply" class="flex-1">
+            <option value="va">Reminder Checkout / VA</option>
+            <option value="sampel">Reminder Sampel / Resi</option>
+            <option value="vt_all">Tagih Setor 2 Link VT</option>
+            <option value="vt_one">Tagih Kurang 1 Link VT</option>
+            <option value="overdue">Follow-Up Overdue</option>
+          </select>
+          <button class="btn btn-outline btn-xs" id="btnInsertQuickReply">Isi Pesan</button>
+        </div>
+      </div>
+
+      <!-- Link VT Terdeteksi di Chat -->
+      <div class="vt-detect-section" id="detectedVtSection">
+        <div class="section-divider">
+          <span>Link VT Terdeteksi di Chat</span>
+          <span class="hint-text" id="vtLinksCount">0 link</span>
+        </div>
+        <div class="vt-links-list" id="detectedVtList">
+          <div class="empty-state small">Belum ada link TikTok terdeteksi di chat ini.</div>
+        </div>
+        <div class="vt-cart-bar hidden" id="vtCartBar">
+          <span id="vtCartCountText">0 link di keranjang CSV</span>
+          <div class="btn-row">
+            <button class="btn btn-xs btn-primary" id="btnExportVtCart">Export CSV</button>
+            <button class="btn btn-xs btn-ghost" id="btnClearVtCart">Reset</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Existing WA Tags -->
+      <div class="section-divider">
+        <span>Tag Campaign WA</span>
+        <span class="hint-text" id="waTagCount">0 tag</span>
+      </div>
+      <div class="tags-list" id="waTagsList">
+        <div class="empty-state small">Belum ada tag WA untuk nomor ini.</div>
+      </div>
+
+      <!-- Add / Update Tag Form -->
+      <div class="tag-form" id="tagFormContainer">
+        <div class="form-title">Tambah / Update Tag Follow-Up</div>
+        <div class="form-stack">
+          <select id="selectTagCampaign">
+            <option value="">-- Pilih Campaign --</option>
+          </select>
+          <select id="selectTagStatus">
+            <option value="ditawari">Ditawari</option>
+            <option value="mau_pending_listing">Mau / Pending Listing</option>
+            <option value="follow_up_va">Follow Up VA / Checkout</option>
+            <option value="follow_up_alamat">Follow Up Alamat</option>
+            <option value="follow_up_sampel">Follow Up Sampel / Resi</option>
+            <option value="follow_up_vt">Follow Up 2 VT</option>
+            <option value="follow_up_pembayaran">Follow Up Pembayaran</option>
+            <option value="overdue">Overdue / Kendala</option>
+            <option value="selesai">Selesai</option>
+            <option value="tidak_berminat">Tidak Berminat / Ghosting</option>
+          </select>
+          <input type="text" id="inputTagNotes" placeholder="Catatan singkat (opsional, mis. Minta DP 50%)..." />
+          <div class="btn-row">
+            <button class="btn btn-primary flex-1" id="btnSaveTag">Simpan Tag</button>
+            <button class="btn btn-emerald" id="btnSaveAndNext" title="Simpan tag lalu langsung buka nomor berikutnya">Simpan &amp; Next ▶</button>
+          </div>
+          <div class="alert hidden" id="tagAlert"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>

@@ -3,10 +3,11 @@ import { NextResponse, type NextRequest } from "next/server";
 export async function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
 
-  // Paths that do not require login
+  // Paths that do not require browser session cookie redirect (API routes enforce auth in handler)
   const isPublicPath =
     pathname.startsWith('/login') ||
     pathname.startsWith('/api/auth') ||
+    pathname.startsWith('/api/wa-extension') ||
     pathname.startsWith('/auth') ||
     pathname.startsWith('/portal');
 

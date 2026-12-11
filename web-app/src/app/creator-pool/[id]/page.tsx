@@ -31,6 +31,7 @@ import {
   deleteCreatorBankAccountAction
 } from "@/app/actions/creatorActions";
 import { saveCreatorAddressBookAction, deleteCreatorAddressBookAction, fetchCreatorNotesAction } from "@/app/actions/databaseActions";
+import { fetchCreatorWaContextAction } from "@/app/actions/waExtensionActions";
 import { useAuth } from "@/providers/AuthProvider";
 
 export default function CreatorProfilePage() {
@@ -167,6 +168,20 @@ export default function CreatorProfilePage() {
 
   const [sortField, setSortField] = useState<'gmv' | 'highestVideoGmv' | 'campaign_name' | 'price'>('gmv');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [waContext, setWaContext] = useState<{ waTags: any[]; recentMessages: any[] }>({ waTags: [], recentMessages: [] });
+
+  useEffect(() => {
+    if (!creatorId || !localData?.creator) return;
+    const phones = [
+      ...(localData.contacts || []).map((c: any) => c.nomor).filter(Boolean),
+      localData.creator.no_whatsapp,
+    ].filter(Boolean);
+    fetchCreatorWaContextAction(creatorId, phones)
+      .then((res) => {
+        if (res.success) setWaContext(res.data);
+      })
+      .catch(() => {});
+  }, [creatorId, localData?.creator, localData?.contacts]);
 
   const [videoSortField, setVideoSortField] = useState<'urutan' | 'views' | 'sold' | 'gmv'>('urutan');
   const [videoSortOrder, setVideoSortOrder] = useState<'asc' | 'desc'>('asc');
@@ -2614,6 +2629,79 @@ export default function CreatorProfilePage() {
               </div>
             )}
           </div>
+          {/* Card Riwayat Follow-Up & Chat WhatsApp (Read-Only dari Ekstensi WA) */}
+          <div className="ccard">
+            <div className="p-[16px] border-b border-line mb-[16px] flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-[16px]">Riwayat Follow-Up &amp; Tag WhatsApp</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Sinkronisasi dari Ekstensi Chrome WA (maks. 10 inbound + 10 outbound chat terbaru).
+                </p>
+              </div>
+              <span className="text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                {waContext.waTags.length} Tag WA
+              </span>
+            </div>
+
+            <div className="p-[16px] pt-0 space-y-4">
+              {waContext.waTags.length > 0 ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {waContext.waTags.map((tag: any) => (
+                    <div key={tag.id} className="p-3 rounded-lg border border-indigo-100 bg-indigo-50/50 text-xs space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-900">{tag.campaign_nama}</span>
+                        <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-bold uppercase">
+                          {String(tag.status_followup || '').replace(/_/g, ' ')}
+                        </span>
+                      </div>
+                      {tag.notes && <p className="text-slate-700">{tag.notes}</p>}
+                      <div className="text-[11px] text-slate-500">
+                        PIC: {tag.last_pic_name || '-'} • WA: {tag.last_wa_account || '-'} • {tag.updated_at ? new Date(tag.updated_at).toLocaleString('id-ID') : '-'}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-400 italic">Belum ada tag follow-up WhatsApp untuk kreator ini.</p>
+              )}
+
+              {waContext.recentMessages.length > 0 && (
+                <div className="border-t border-slate-100 pt-3">
+                  <div className="text-xs font-bold text-slate-600 uppercase mb-2">
+                    Cuplikan Chat Terbaru ({waContext.recentMessages.length} pesan)
+                  </div>
+                  <div className="max-h-64 overflow-y-auto space-y-2 pr-1">
+                    {waContext.recentMessages.map((msg: any) => (
+                      <div
+                        key={msg.id}
+                        className={`p-2.5 rounded-lg text-xs border ${
+                          msg.direction === 'out'
+                            ? 'bg-emerald-50/70 border-emerald-200 ml-6'
+                            : 'bg-slate-50 border-slate-200 mr-6'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between text-[10px] text-slate-500 mb-1">
+                          <span className="font-bold">
+                            {msg.direction === 'out'
+                              ? `PIC (${msg.synced_by_name || '-'} • ${msg.wa_account})`
+                              : `Kreator (${msg.sender_name || msg.phone_normalized})`}
+                          </span>
+                          <span>{msg.sent_at ? new Date(msg.sent_at).toLocaleString('id-ID') : msg.sent_at_raw || ''}</span>
+                        </div>
+                        {msg.quoted_message_text && (
+                          <div className="text-[10px] text-slate-500 border-l-2 border-slate-300 pl-2 mb-1 italic">
+                            {msg.quoted_message_text}
+                          </div>
+                        )}
+                        <div className="text-slate-800 whitespace-pre-wrap">{msg.message_text}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
           <div className="ccard">
             <div className="p-[16px] border-b border-line mb-[16px]">
               <h3 className="font-bold text-[16px]">Riwayat Snapshot (Pertumbuhan)</h3>

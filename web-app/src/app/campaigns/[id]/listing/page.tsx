@@ -18,6 +18,7 @@ import { useCampaignFilter } from "@/providers/CampaignFilterProvider";
 import { NotesTimeline } from "@/components/NotesTimeline";
 import { CreatorRow } from "./CreatorRow";
 import CreatorContractModal from "@/components/contract/CreatorContractModal";
+import { fetchCampaignWaTagsMapAction } from "@/app/actions/waExtensionActions";
 import {
   fetchCampaignConceptsAction,
   fetchRevisionNotesAction,
@@ -189,6 +190,16 @@ function CampaignListingContent() {
   const [isBatchSaving, setIsBatchSaving] = useState(false);
   const [isSavingVideo, setIsSavingVideo] = useState(false);
   const [batchSaveProgress, setBatchSaveProgress] = useState(0);
+  const [waTagsMap, setWaTagsMap] = useState<Record<number, any>>({});
+
+  useEffect(() => {
+    if (!campaignId) return;
+    fetchCampaignWaTagsMapAction(campaignId)
+      .then((res) => {
+        if (res.success) setWaTagsMap(res.data || {});
+      })
+      .catch(() => {});
+  }, [campaignId]);
 
   // beforeunload protection
   useEffect(() => {
@@ -2862,6 +2873,7 @@ function CampaignListingContent() {
                     snapshot={snapshot}
                     hasPending={hasPending}
                     pendingChange={pendingChanges.get(cc.id)}
+                    waTag={waTagsMap[Number(cc.creator_id)] || null}
                     isExpanded={isExpanded}
                     activeEditingField={editingCellId?.startsWith(`${cc.id}-`) ? editingCellId.split('-')[1] : null}
                     creatorVideos={creatorVideos}

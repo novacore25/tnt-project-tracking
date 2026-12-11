@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "TNT WA Follow-Up & Tagging",
+  "version": "1.0.0",
+  "description": "Asisten WhatsApp Web untuk cek antrean kreator, navigasi Next-Next, auto-match database TNT, multi-campaign tagging, dan sync 10+10 chat.",
+  "permissions": [
+    "storage",
+    "sidePanel",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://web.whatsapp.com/*",
+    "https://campaign.tntkreatif.com/*",
+    "http://localhost:*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://web.whatsapp.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "Buka TNT WA Follow-Up"
+  }
+}

@@ -26,7 +26,8 @@ const areEqual = (prev: any, next: any) => {
     prev.deleteVideoRow === next.deleteVideoRow &&
     prev.masterConcepts === next.masterConcepts &&
     prev.revisionNotes === next.revisionNotes &&
-    prev.onGenerateContract === next.onGenerateContract
+    prev.onGenerateContract === next.onGenerateContract &&
+    prev.waTag === next.waTag
   );
 };
 
@@ -67,6 +68,12 @@ interface CreatorRowProps {
   revisionNotes?: Record<string, any>;
   saveRevisionNote?: (ccId: number, urutan: number, noteText: string) => Promise<void>;
   onGenerateContract?: (cc: any) => void;
+  waTag?: {
+    status_followup: string;
+    last_pic_name?: string | null;
+    last_wa_account?: string | null;
+    notes?: string | null;
+  } | null;
 }
 
 export const CreatorRow = React.memo(({
@@ -106,6 +113,7 @@ export const CreatorRow = React.memo(({
   revisionNotes = {},
   saveRevisionNote,
   onGenerateContract,
+  waTag
 }: CreatorRowProps) => {
   const [selectedConcept, setSelectedConcept] = React.useState<any>(null);
   const [playingDriveId, setPlayingDriveId] = React.useState<string | null>(null);
@@ -275,6 +283,15 @@ export const CreatorRow = React.memo(({
               {creator.display_name && (
                 <div className="text-[11px] text-slate-600 font-medium truncate max-w-[190px]" title={creator.display_name}>
                   {creator.display_name}
+                </div>
+              )}
+              {waTag && (
+                <div
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold max-w-[210px] truncate"
+                  title={`WA: ${waTag.status_followup.replace(/_/g, ' ')}${waTag.last_pic_name ? ` • PIC: ${waTag.last_pic_name}` : ''}${waTag.notes ? ` — ${waTag.notes}` : ''}`}
+                >
+                  <span>WA: {waTag.status_followup.replace(/_/g, ' ')}</span>
+                  {waTag.last_pic_name ? <span className="text-emerald-600">• {waTag.last_pic_name}</span> : null}
                 </div>
               )}
 
