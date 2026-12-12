@@ -345,6 +345,21 @@
         text-overflow: ellipsis;
         white-space: nowrap;
       }
+      .tnt-chatlist-username {
+        display: inline-block;
+        margin-left: 5px;
+        padding: 0 5px;
+        border-radius: 4px;
+        font-size: 10px;
+        font-weight: 700;
+        background: #e0e7ff;
+        color: #3730a3;
+        vertical-align: middle;
+        max-width: 120px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
     `;
     document.head.appendChild(style);
   }
@@ -813,6 +828,25 @@
           phonesToLookup.push(phone);
         }
         continue;
+      }
+
+      // Tampilkan alias visual @username di sebelah nomor WA pada daftar chat kiri
+      const aliasUsername = ctx.creator?.username || ctx.staging?.username || null;
+      const existingAlias = row.querySelector('.tnt-chatlist-username');
+      if (aliasUsername) {
+        let aliasEl = existingAlias;
+        if (!aliasEl) {
+          aliasEl = document.createElement('span');
+          aliasEl.className = 'tnt-chatlist-username';
+          titleEl.insertAdjacentElement('afterend', aliasEl);
+        }
+        const aliasTxt = `@${aliasUsername}`;
+        if (aliasEl.textContent !== aliasTxt) {
+          aliasEl.textContent = aliasTxt;
+          aliasEl.title = ctx.creator?.display_name ? `${aliasTxt} (${ctx.creator.display_name})` : aliasTxt;
+        }
+      } else if (existingAlias) {
+        existingAlias.remove();
       }
 
       // Kumpulkan label campaign: jika ada filter campaign, tampilkan HANYA campaign terpilih

@@ -66,6 +66,15 @@
         <span class="badge-count" id="queueProgressBadge">0 / 0</span>
       </div>
 
+      <!-- Cari @username / Nama Kreator -->
+      <div class="creator-search-box">
+        <div class="btn-row">
+          <input type="text" id="inputSearchCreator" class="flex-1" placeholder="Cari @username atau nama kreator..." />
+          <button class="btn btn-outline btn-xs" id="btnSearchCreator">Cari</button>
+        </div>
+        <div class="search-results-list hidden" id="searchCreatorResults"></div>
+      </div>
+
       <div class="segmented-tabs">
         <button class="tab-btn active" data-tab="paste" id="tabPaste">Paste Nomor</button>
         <button class="tab-btn" data-tab="campaign" id="tabCampaign">Tarik Campaign TNT</button>
@@ -114,6 +123,26 @@
               <option value="48">Lewati Chat &lt; 48 Jam</option>
             </select>
           </div>
+          <div class="btn-row">
+            <select id="selectQueueTagStatus" class="flex-1">
+              <option value="all">Semua Status Tag WA</option>
+              <option value="untagged">Belum Ada Tag WA</option>
+              <option value="ditawari">Ditawari</option>
+              <option value="mau_pending_listing">Mau / Pending Listing</option>
+              <option value="follow_up_va">Follow Up VA / Checkout</option>
+              <option value="follow_up_alamat">Follow Up Alamat</option>
+              <option value="follow_up_sampel">Follow Up Sampel / Resi</option>
+              <option value="follow_up_vt">Follow Up 2 VT</option>
+              <option value="follow_up_pembayaran">Follow Up Pembayaran</option>
+              <option value="overdue">Overdue / Kendala</option>
+              <option value="selesai">Selesai</option>
+              <option value="tidak_berminat">Tidak Berminat / Ghosting</option>
+            </select>
+          </div>
+          <label class="chk-inline">
+            <input type="checkbox" id="chkQueueNeedsReply" />
+            <span>Hanya Perlu Balas (Chat Kreator Terakhir)</span>
+          </label>
           <div class="btn-row">
             <button class="btn btn-primary flex-1" id="btnLoadCampaignQueue">Tarik List</button>
             <button class="btn btn-outline" id="btnClaimBatch" title="Kunci 20 antrean teratas untuk Anda selama 4 jam">🔒 Ambil 20</button>

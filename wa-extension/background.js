@@ -196,8 +196,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             vtFilter: String(message.vtFilter || 'all'),
             claimMode: String(message.claimMode || 'all'),
             cooldownHours: String(message.cooldownHours || 0),
+            tagStatusFilter: String(message.tagStatusFilter || 'all'),
+            replyFilter: String(message.replyFilter || 'all'),
           });
           const data = await apiFetch(`/api/wa-extension/campaign-queue?${qs.toString()}`, {
+            method: 'GET',
+          });
+          sendResponse(data);
+          return;
+        }
+
+        case 'SEARCH_CREATORS': {
+          const qs = new URLSearchParams({ q: String(message.query || '') });
+          const data = await apiFetch(`/api/wa-extension/search?${qs.toString()}`, {
             method: 'GET',
           });
           sendResponse(data);
@@ -214,6 +225,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               approval: message.approval,
               vtFilter: message.vtFilter,
               cooldownHours: message.cooldownHours,
+              tagStatusFilter: message.tagStatusFilter,
+              replyFilter: message.replyFilter,
               campaignCreatorIds: message.campaignCreatorIds,
             }),
           });

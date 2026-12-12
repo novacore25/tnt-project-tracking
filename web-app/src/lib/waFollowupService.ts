@@ -723,6 +723,8 @@ export interface CampaignQueueFilters {
   vtFilter?: 'incomplete' | '0' | '1' | 'all';
   claimMode?: 'all' | 'unclaimed' | 'mine';
   cooldownHours?: number;
+  tagStatusFilter?: string;
+  replyFilter?: 'all' | 'needs_reply';
   profileId?: string;
 }
 
@@ -871,10 +873,34 @@ export async function fetchCampaignQueueCreators(
   );
   const contextMap = await lookupCreatorContextByPhones(validPhones);
 
-  return items.map((item) => ({
+  const tagStatusFilter = filters.tagStatusFilter || 'all';
+  const replyFilter = filters.replyFilter || 'all';
+
+  let enriched = items.map((item) => ({
     ...item,
     context: item.phone_normalized ? contextMap[item.phone_normalized] ?? null : null,
   }));
+
+  if (tagStatusFilter !== 'all') {
+    enriched = enriched.filter((item) => {
+      const tags = item.context?.waTags || [];
+      const campTag = tags.find((t) => t.campaign_id === campaignId) || tags[0] || null;
+      if (tagStatusFilter === 'untagged') return !campTag;
+      return campTag?.status_followup === tagStatusFilter;
+    });
+  }
+
+  if (replyFilter === 'needs_reply') {
+    enriched = enriched.filter((item) => {
+      const ctx = item.context;
+      if (!ctx) return false;
+      const lastMsg = ctx.recentMessages?.[ctx.recentMessages.length - 1];
+      const lastDir = lastMsg?.direction || ctx.last_wa_info?.direction || null;
+      return lastDir === 'in';
+    });
+  }
+
+  return enriched;
 }
 
 /**
@@ -887,6 +913,8 @@ export async function claimCampaignQueueBatch(
     approvalFilter?: string;
     vtFilter?: 'incomplete' | '0' | '1' | 'all';
     cooldownHours?: number;
+    tagStatusFilter?: string;
+    replyFilter?: 'all' | 'needs_reply';
     campaignCreatorIds?: number[];
   },
   profile: WaAuthProfile
@@ -895,11 +923,32 @@ export async function claimCampaignQueueBatch(
   const approvalFilter = input.approvalFilter || 'all';
   const vtFilter = input.vtFilter || 'incomplete';
   const cooldownHours = Number(input.cooldownHours || 0);
+  const tagStatusFilter = input.tagStatusFilter || 'all';
+  const replyFilter = input.replyFilter || 'all';
 
-  if (Array.isArray(input.campaignCreatorIds) && input.campaignCreatorIds.length > 0) {
-    const ids = input.campaignCreatorIds.filter((id) => Number.isInteger(id) && id > 0);
-    if (ids.length === 0) return { claimedIds: [] as number[] };
+  let targetIds = Array.isArray(input.campaignCreatorIds)
+    ? input.campaignCreatorIds.filter((id) => Number.isInteger(id) && id > 0)
+    : [];
 
+  // Jika filter status tag WA atau giliran balas aktif, ambil kandidat persis dari fetchCampaignQueueCreators
+  if (targetIds.length === 0 && (tagStatusFilter !== 'all' || replyFilter !== 'all')) {
+    const filtered = await fetchCampaignQueueCreators(input.campaignId, {
+      approvalFilter,
+      vtFilter,
+      claimMode: 'unclaimed',
+      cooldownHours,
+      tagStatusFilter,
+      replyFilter,
+      profileId: profile.id,
+    });
+    targetIds = filtered
+      .filter((i) => Boolean(i.phone_normalized))
+      .slice(0, limit)
+      .map((i) => i.campaign_creator_id);
+    if (targetIds.length === 0) return { claimedIds: [] as number[] };
+  }
+
+  if (targetIds.length > 0) {
     const updated = asRows<{ id: number }>(
       await db.execute(sql`
         UPDATE campaign_creators
@@ -908,7 +957,7 @@ export async function claimCampaignQueueBatch(
           wa_claimed_by_name = ${profile.nama},
           wa_claimed_at = NOW()
         WHERE campaign_id = ${input.campaignId}
-          AND id IN ${sqlInList(ids)}
+          AND id IN ${sqlInList(targetIds)}
           AND (wa_claimed_by IS NULL OR wa_claimed_by = ${profile.id}::uuid OR wa_claimed_at < NOW() - INTERVAL '4 hours')
         RETURNING id
       `)
@@ -1250,4 +1299,113 @@ export async function saveTikTokVideoToCampaign(
     video: inserted[0],
     videos_count: Number(countRows[0]?.cnt || urutan),
   };
+}
+
+/**
+ * Mencari kreator berdasarkan @username atau display_name beserta nomor WA ter-normalisasi.
+ */
+export async function searchCreatorsForWaExtension(rawQuery: string) {
+  const cleaned = rawQuery.trim().replace(/^@+/, '').toLowerCase();
+  if (cleaned.length < 2) return [];
+  const pattern = `%${cleaned}%`;
+
+  const poolRows = asRows<{
+    id: number;
+    username: string;
+    display_name: string | null;
+    nama_asli: string | null;
+    active_contact_nomor: string | null;
+    any_contact_nomor: string | null;
+    no_whatsapp: string | null;
+    campaigns_count: number;
+  }>(
+    await db.execute(sql`
+      SELECT
+        c.id,
+        c.username,
+        c.display_name,
+        c.nama_asli,
+        (
+          SELECT ct.nomor
+          FROM creator_contacts ct
+          WHERE ct.creator_id = c.id AND ct.status = 'aktif' AND ct.nomor IS NOT NULL AND TRIM(ct.nomor) != ''
+          ORDER BY ct.id DESC LIMIT 1
+        ) AS active_contact_nomor,
+        (
+          SELECT ct.nomor
+          FROM creator_contacts ct
+          WHERE ct.creator_id = c.id AND ct.nomor IS NOT NULL AND TRIM(ct.nomor) != ''
+          ORDER BY ct.id DESC LIMIT 1
+        ) AS any_contact_nomor,
+        NULLIF(TRIM(c.no_whatsapp), '') AS no_whatsapp,
+        (
+          SELECT COUNT(*)::int FROM campaign_creators cc WHERE cc.creator_id = c.id
+        ) AS campaigns_count
+      FROM creators c
+      WHERE LOWER(c.username) LIKE ${pattern}
+         OR LOWER(COALESCE(c.display_name, '')) LIKE ${pattern}
+         OR LOWER(COALESCE(c.nama_asli, '')) LIKE ${pattern}
+      ORDER BY
+        CASE WHEN LOWER(c.username) = ${cleaned} THEN 0
+             WHEN LOWER(c.username) LIKE ${`${cleaned}%`} THEN 1
+             ELSE 2 END,
+        c.id DESC
+      LIMIT 15
+    `)
+  );
+
+  const results: Array<{
+    id: number;
+    source: 'pool' | 'staging';
+    username: string;
+    display_name: string | null;
+    phone_normalized: string | null;
+    raw_phone: string | null;
+    campaigns_count: number;
+  }> = poolRows.map((r) => {
+    const rawPhone = r.active_contact_nomor || r.any_contact_nomor || r.no_whatsapp;
+    return {
+      id: Number(r.id),
+      source: 'pool',
+      username: r.username,
+      display_name: r.display_name || r.nama_asli || null,
+      phone_normalized: normalizeWaPhone(rawPhone),
+      raw_phone: rawPhone,
+      campaigns_count: Number(r.campaigns_count || 0),
+    };
+  });
+
+  if (results.length < 10) {
+    const existingUsernames = new Set(results.map((r) => r.username.toLowerCase()));
+    const stagingRows = asRows<{
+      id: number;
+      username: string;
+      display_name: string | null;
+      no_whatsapp: string | null;
+    }>(
+      await db.execute(sql`
+        SELECT id, username, display_name, NULLIF(TRIM(no_whatsapp), '') AS no_whatsapp
+        FROM creator_staging
+        WHERE LOWER(username) LIKE ${pattern}
+           OR LOWER(COALESCE(display_name, '')) LIKE ${pattern}
+        ORDER BY id DESC
+        LIMIT 10
+      `)
+    );
+
+    for (const s of stagingRows) {
+      if (existingUsernames.has(s.username.toLowerCase())) continue;
+      results.push({
+        id: Number(s.id),
+        source: 'staging' as const,
+        username: s.username,
+        display_name: s.display_name || null,
+        phone_normalized: normalizeWaPhone(s.no_whatsapp),
+        raw_phone: s.no_whatsapp,
+        campaigns_count: 0,
+      });
+    }
+  }
+
+  return results;
 }

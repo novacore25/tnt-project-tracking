@@ -813,6 +813,8 @@ async function loadCampaignQueue() {
   const vtFilter = el('selectQueueVtFilter').value;
   const claimMode = el('selectQueueClaimMode').value;
   const cooldownHours = el('selectQueueCooldown').value;
+  const tagStatusFilter = el('selectQueueTagStatus').value;
+  const replyFilter = el('chkQueueNeedsReply').checked ? 'needs_reply' : 'all';
   if (!campaignId) {
     showAlert('tagAlert', 'Pilih campaign terlebih dahulu.', false);
     return;
@@ -827,6 +829,8 @@ async function loadCampaignQueue() {
     vtFilter,
     claimMode,
     cooldownHours,
+    tagStatusFilter,
+    replyFilter,
   });
 
   if (!res.success) {
@@ -875,6 +879,8 @@ el('btnClaimBatch').addEventListener('click', async () => {
     approval: el('selectQueueApproval').value,
     vtFilter: el('selectQueueVtFilter').value,
     cooldownHours: Number(el('selectQueueCooldown').value || 0),
+    tagStatusFilter: el('selectQueueTagStatus').value,
+    replyFilter: el('chkQueueNeedsReply').checked ? 'needs_reply' : 'all',
   });
   if (!res.success) {
     showAlert('tagAlert', res.error || 'Gagal mengunci antrean.', false);
@@ -954,6 +960,60 @@ el('btnClearVtCart').addEventListener('click', async () => {
   state.vtCart = [];
   await sendBg({ type: 'SAVE_VT_CART', items: [] });
   renderVtCartBar();
+});
+
+async function handleSearchCreator() {
+  const q = el('inputSearchCreator').value.trim();
+  const box = el('searchCreatorResults');
+  if (q.length < 2) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+
+  box.classList.remove('hidden');
+  box.innerHTML = '<div class="empty-state small">Mencari kreator...</div>';
+
+  const res = await sendBg({ type: 'SEARCH_CREATORS', query: q });
+  if (!res.success) {
+    box.innerHTML = `<div class="empty-state small">${escapeHtml(res.error || 'Gagal mencari.')}</div>`;
+    return;
+  }
+
+  const items = res.items || [];
+  if (items.length === 0) {
+    box.innerHTML = '<div class="empty-state small">Tidak ditemukan kreator dengan kata kunci tersebut.</div>';
+    return;
+  }
+
+  box.innerHTML = '';
+  for (const item of items) {
+    const row = document.createElement('div');
+    row.className = 'search-result-item';
+    const hasPhone = Boolean(item.phone_normalized);
+    row.innerHTML = `
+      <div style="min-width:0;flex:1;">
+        <div style="font-weight:700;color:#1d4ed8;">@${escapeHtml(item.username)} ${item.source === 'staging' ? '<span style="color:#64748b;font-weight:500;">(Staging)</span>' : ''}</div>
+        <div style="color:#475569;font-size:10.5px;">${escapeHtml(item.display_name || '-')} • ${hasPhone ? `+${escapeHtml(item.phone_normalized)}` : 'Tanpa WA'}</div>
+      </div>
+      ${hasPhone ? '<button class="btn btn-xs btn-emerald">Buka Chat</button>' : '<span class="hint-text">No WA</span>'}
+    `;
+    const btn = row.querySelector('button');
+    if (btn) {
+      btn.addEventListener('click', async () => {
+        state.activePhone = item.phone_normalized;
+        await refreshPhonesLookup([item.phone_normalized]);
+        renderActiveContext();
+        await sendBg({ type: 'WA_OPEN_CHAT', phone: item.phone_normalized });
+      });
+    }
+    box.appendChild(row);
+  }
+}
+
+el('btnSearchCreator').addEventListener('click', handleSearchCreator);
+el('inputSearchCreator').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') handleSearchCreator();
 });
 
 el('btnClearQueue').addEventListener('click', () => {

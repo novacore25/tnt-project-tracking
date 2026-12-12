@@ -15,6 +15,8 @@ export async function GET(request: Request) {
     const vtFilterRaw = url.searchParams.get('vtFilter') || 'all';
     const claimModeRaw = url.searchParams.get('claimMode') || 'all';
     const cooldownHours = Number(url.searchParams.get('cooldownHours') || 0);
+    const tagStatusFilter = url.searchParams.get('tagStatusFilter') || 'all';
+    const replyFilterRaw = url.searchParams.get('replyFilter') || 'all';
 
     const vtFilter = (['incomplete', '0', '1', 'all'].includes(vtFilterRaw)
       ? vtFilterRaw
@@ -22,6 +24,9 @@ export async function GET(request: Request) {
     const claimMode = (['all', 'unclaimed', 'mine'].includes(claimModeRaw)
       ? claimModeRaw
       : 'all') as 'all' | 'unclaimed' | 'mine';
+    const replyFilter = (replyFilterRaw === 'needs_reply' ? 'needs_reply' : 'all') as
+      | 'all'
+      | 'needs_reply';
 
     if (!Number.isInteger(campaignId) || campaignId <= 0) {
       return NextResponse.json(
@@ -43,6 +48,8 @@ export async function GET(request: Request) {
       vtFilter,
       claimMode,
       cooldownHours: Number.isFinite(cooldownHours) && cooldownHours > 0 ? cooldownHours : 0,
+      tagStatusFilter,
+      replyFilter,
       profileId: profile.id,
     });
     return NextResponse.json({

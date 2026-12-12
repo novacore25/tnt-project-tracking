@@ -19,6 +19,8 @@ export async function POST(request: Request) {
       approval?: string;
       vtFilter?: 'incomplete' | '0' | '1' | 'all';
       cooldownHours?: number;
+      tagStatusFilter?: string;
+      replyFilter?: 'all' | 'needs_reply';
       campaignCreatorIds?: number[];
     };
 
@@ -56,6 +58,8 @@ export async function POST(request: Request) {
         approvalFilter: body?.approval,
         vtFilter: body?.vtFilter,
         cooldownHours: body?.cooldownHours,
+        tagStatusFilter: body?.tagStatusFilter,
+        replyFilter: body?.replyFilter,
         campaignCreatorIds: body?.campaignCreatorIds,
       },
       profile
