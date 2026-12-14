@@ -59,6 +59,13 @@
       </div>
     </section>
 
+    <!-- Top-Level Mode Switcher -->
+    <nav class="mode-nav" id="modeNav">
+      <button class="mode-tab active" id="navModeFollowup" data-mode="followup">📋 Antrean &amp; Tag</button>
+      <button class="mode-tab" id="navModeBlast" data-mode="blast">🚀 Blast WA</button>
+    </nav>
+
+    <div id="viewFollowup">
     <!-- Queue Section -->
     <section class="card">
       <div class="card-header">
@@ -275,6 +282,123 @@
         </div>
       </div>
     </section>
+    </div><!-- /viewFollowup -->
+
+    <!-- VIEW: BLAST WA -->
+    <div id="viewBlast" class="hidden">
+      <!-- Target Antrean -->
+      <section class="card">
+        <div class="card-header">
+          <h3>Target Blast Follow-Up</h3>
+          <span class="badge-count" id="blastTargetCountBadge">0 Nomor</span>
+        </div>
+        <div class="blast-target-summary">
+          <div id="blastTargetSummaryText" class="hint-text">Belum ada nomor di antrean. Tarik dari Campaign TNT atau Paste Nomor di tab Antrean.</div>
+          <div class="btn-row mt-8">
+            <button class="btn btn-outline flex-1" id="btnBlastGoToQueue">← Pilih / Tarik Antrean</button>
+            <button class="btn btn-ghost" id="btnBlastResetStatus" title="Reset status terkirim agar bisa blast ulang">Reset Status</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Multi-Template Pesan & Variabel -->
+      <section class="card">
+        <div class="card-header">
+          <h3>Template Pesan (Random)</h3>
+          <button class="btn btn-xs btn-outline" id="btnAddBlastTemplate">+ Tambah Template</button>
+        </div>
+        <div class="blast-var-chips" id="blastVarChips">
+          <span class="hint-text">Sisip:</span>
+          <button class="chip-insert" data-ins="{username}">{username}</button>
+          <button class="chip-insert" data-ins="{nama}">{nama}</button>
+          <button class="chip-insert" data-ins="{campaign}">{campaign}</button>
+          <button class="chip-insert" data-ins="{sisa_vt}">{sisa_vt}</button>
+          <button class="chip-insert" data-ins="{Halo|Hai|Permisi}">{Halo|Hai}</button>
+        </div>
+
+        <div id="blastTemplatesList" class="blast-templates-list"></div>
+
+        <!-- Auto-detected {variabel} & Override Nama Campaign -->
+        <div class="blast-vars-box" id="blastVarsBox">
+          <div class="form-title">Pengaturan Variabel <code>{...}</code></div>
+          <div id="blastVarsInputs" class="form-stack"></div>
+        </div>
+
+        <div class="blast-preview-box" id="blastPreviewBox">
+          <div class="form-title">Preview Pesan (Kreator #1)</div>
+          <div id="blastPreviewText" class="blast-preview-text">-</div>
+        </div>
+      </section>
+
+      <!-- Pengaturan Interval, Batch & Kontrol -->
+      <section class="card">
+        <div class="card-header">
+          <h3>Pengaturan Interval &amp; Batch</h3>
+        </div>
+        <div class="form-stack">
+          <div class="blast-grid-2">
+            <label class="field-label">
+              <span>Jeda Chat Min (detik)</span>
+              <input type="number" id="inputBlastDelayMin" min="1" max="120" value="4" />
+            </label>
+            <label class="field-label">
+              <span>Jeda Chat Max (detik)</span>
+              <input type="number" id="inputBlastDelayMax" min="1" max="180" value="7" />
+            </label>
+          </div>
+          <div class="blast-grid-2">
+            <label class="field-label">
+              <span>Ukuran Batch (chat)</span>
+              <input type="number" id="inputBlastBatchSize" min="1" max="100" value="10" />
+            </label>
+            <label class="field-label">
+              <span>Jeda Antar Batch (detik)</span>
+              <input type="number" id="inputBlastBatchDelay" min="0" max="600" value="60" />
+            </label>
+          </div>
+          <label class="field-label">
+            <span>Mode Kirim</span>
+            <select id="selectBlastSendMode">
+              <option value="auto">Auto-Send (Langsung Klik Kirim)</option>
+              <option value="draft">Draft Saja (Isi Teks, Uji Coba Aman)</option>
+            </select>
+          </label>
+          <div class="blast-grid-2">
+            <label class="field-label">
+              <span>Auto-Tag Campaign (Opsional)</span>
+              <select id="selectBlastAutoTagCampaign">
+                <option value="">-- Tidak Auto-Tag --</option>
+              </select>
+            </label>
+            <label class="field-label">
+              <span>Status Tag</span>
+              <select id="selectBlastAutoTagStatus">
+                <option value="follow_up_vt">Follow Up 2 VT</option>
+                <option value="follow_up_va">Follow Up VA / Checkout</option>
+                <option value="follow_up_sampel">Follow Up Sampel / Resi</option>
+                <option value="ditawari">Ditawari</option>
+                <option value="overdue">Overdue / Kendala</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="btn-row mt-8">
+            <button class="btn btn-emerald flex-1" id="btnStartBlast">▶ Mulai Blast</button>
+            <button class="btn btn-secondary hidden" id="btnPauseBlast">⏸️ Pause</button>
+            <button class="btn btn-outline hidden" id="btnStopBlast">⏹️ Stop</button>
+          </div>
+
+          <div id="blastProgressWrap" class="blast-progress-wrap hidden">
+            <div class="blast-prog-bar"><div class="blast-prog-fill" id="blastProgressFill"></div></div>
+            <div id="blastProgressText" class="hint-text">Menyiapkan...</div>
+          </div>
+
+          <div class="alert hidden" id="blastAlert"></div>
+
+          <div class="queue-list" id="blastQueueList"></div>
+        </div>
+      </section>
+    </div><!-- /viewBlast -->
   </div>
 
   <script src="sidepanel.js"></script>

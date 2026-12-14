@@ -32,6 +32,24 @@ const state = {
   resolvedVtCache: {},
   vtCart: [],
   showDbMessages: false,
+  blastTemplates: [
+    {
+      id: 'tpl_1',
+      active: true,
+      text: '{Halo|Hai} kak {username}, mengingatkan untuk follow up {campaign} ya kak. Ditunggu kabarnya 🙏',
+    },
+    {
+      id: 'tpl_2',
+      active: true,
+      text: '{Permisi|Halo} kak {username}, mau follow up kelanjutan {campaign} (kurang {sisa_vt} VT lagi). Boleh kabari ya kak 🙏',
+    },
+  ],
+  blastVarOverrides: {},
+  blastActiveTextareaIdx: 0,
+  blastStatusByPhone: {},
+  blastRunning: false,
+  blastPaused: false,
+  blastStopRequested: false,
 };
 
 const el = (id) => document.getElementById(id);
@@ -153,6 +171,19 @@ function populateCampaignSelects() {
     queueSelect.appendChild(opt);
   }
   if (currentQueueVal) queueSelect.value = currentQueueVal;
+
+  const blastAutoTagSel = el('selectBlastAutoTagCampaign');
+  if (blastAutoTagSel) {
+    const prevVal = blastAutoTagSel.value;
+    blastAutoTagSel.innerHTML = '<option value="">-- Tidak Auto-Tag --</option>';
+    for (const c of state.campaigns) {
+      const opt = document.createElement('option');
+      opt.value = String(c.id);
+      opt.textContent = `${c.nama}${c.brand_nama ? ` (${c.brand_nama})` : ''}`;
+      blastAutoTagSel.appendChild(opt);
+    }
+    if (prevVal) blastAutoTagSel.value = prevVal;
+  }
 }
 
 function renderQueue() {
@@ -169,6 +200,11 @@ function renderQueue() {
   btnPrev.disabled = total === 0 || state.queueIndex <= 0;
   btnNext.disabled = total === 0 || state.queueIndex >= total - 1;
   btnCheck.disabled = total === 0;
+
+  if (typeof renderBlastQueueList === 'function') {
+    renderBlastQueueList();
+    renderBlastVarsAndPreview();
+  }
 
   if (total === 0) {
     listEl.innerHTML = '<div class="empty-state">Belum ada antrean. Paste nomor atau tarik dari Campaign TNT.</div>';
@@ -726,9 +762,15 @@ async function init() {
     state.vtCart = cartRes.items;
   }
 
+  const tplRes = await sendBg({ type: 'GET_BLAST_TEMPLATES' });
+  if (tplRes.success && Array.isArray(tplRes.templates) && tplRes.templates.length > 0) {
+    state.blastTemplates = tplRes.templates;
+  }
+
   renderConnectionBanner();
   renderQueue();
   renderActiveContext();
+  renderBlastTab();
 
   await verifyConnection();
 
@@ -1014,6 +1056,438 @@ async function handleSearchCreator() {
 el('btnSearchCreator').addEventListener('click', handleSearchCreator);
 el('inputSearchCreator').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') handleSearchCreator();
+});
+
+// ==========================================
+// TAB BLAST WA (MULTI-TEMPLATE & BATCH)
+// ==========================================
+
+function switchMainMode(mode) {
+  const isBlast = mode === 'blast';
+  el('navModeFollowup').classList.toggle('active', !isBlast);
+  el('navModeBlast').classList.toggle('active', isBlast);
+  el('viewFollowup').classList.toggle('hidden', isBlast);
+  el('viewBlast').classList.toggle('hidden', !isBlast);
+  if (isBlast) {
+    renderBlastTab();
+  }
+}
+
+el('navModeFollowup').addEventListener('click', () => switchMainMode('followup'));
+el('navModeBlast').addEventListener('click', () => switchMainMode('blast'));
+el('btnBlastGoToQueue').addEventListener('click', () => switchMainMode('followup'));
+
+function extractDetectedVariables() {
+  const vars = new Set();
+  const active = state.blastTemplates.filter((t) => t.active && t.text.trim());
+  const regex = /\{([^{}|]+)\}/g;
+  for (const tpl of active) {
+    let m;
+    while ((m = regex.exec(tpl.text)) !== null) {
+      const key = m[1].trim();
+      if (key) vars.add(key);
+    }
+  }
+  return Array.from(vars);
+}
+
+function getActiveCampaignDisplayName() {
+  if (state.blastVarOverrides.campaign !== undefined && state.blastVarOverrides.campaign !== '') {
+    return state.blastVarOverrides.campaign;
+  }
+  const activeCamp = state.campaigns.find((c) => Number(c.id) === Number(state.activeQueueCampaignId));
+  return activeCamp?.nama || 'campaign ini';
+}
+
+function resolveSpintax(text) {
+  return text.replace(/\{([^{}]*\|[^{}]*)\}/g, (_, inner) => {
+    const parts = inner.split('|').map((s) => s.trim()).filter(Boolean);
+    if (parts.length === 0) return '';
+    return parts[Math.floor(Math.random() * parts.length)];
+  });
+}
+
+function renderBlastMessage(templateText, item) {
+  const ctx = item ? state.contextsByPhone[item.phone] : null;
+  const rawUsername = ctx?.creator?.username || ctx?.staging?.username || '';
+  const usernameVal = rawUsername
+    ? `@${rawUsername.replace(/^@+/, '')}`
+    : item?.labelName || 'Kak';
+  const namaVal =
+    ctx?.creator?.display_name ||
+    ctx?.creator?.nama_asli ||
+    item?.labelName ||
+    rawUsername ||
+    'Kak';
+  const targetVt = Math.max(Number(item?.qtyVt || 2), 1);
+  const doneVt = Number(item?.videosCount || 0);
+  const sisaVt = Math.max(0, targetVt - doneVt);
+
+  const builtIn = {
+    username: usernameVal,
+    nama: namaVal,
+    campaign: getActiveCampaignDisplayName(),
+    sisa_vt: String(sisaVt > 0 ? sisaVt : targetVt),
+  };
+
+  let out = resolveSpintax(String(templateText || ''));
+  out = out.replace(/\{([^{}|]+)\}/g, (_, rawKey) => {
+    const key = rawKey.trim();
+    if (state.blastVarOverrides[key] !== undefined && state.blastVarOverrides[key] !== '') {
+      return state.blastVarOverrides[key];
+    }
+    if (Object.prototype.hasOwnProperty.call(builtIn, key)) {
+      return builtIn[key];
+    }
+    return `{${key}}`;
+  });
+  return out;
+}
+
+function saveBlastTemplatesToStorage() {
+  sendBg({ type: 'SAVE_BLAST_TEMPLATES', templates: state.blastTemplates }).catch(() => {});
+}
+
+function renderBlastVarsAndPreview() {
+  const varsContainer = el('blastVarsInputs');
+  const varsBox = el('blastVarsBox');
+  const detected = extractDetectedVariables();
+
+  // Tampilkan override untuk {campaign} dan variabel custom apa pun (selain username/nama/sisa_vt yang otomatis)
+  const editableVars = detected.filter((v) => v !== 'username' && v !== 'nama' && v !== 'sisa_vt');
+  if (editableVars.length === 0) {
+    varsBox.classList.add('hidden');
+  } else {
+    varsBox.classList.remove('hidden');
+    varsContainer.innerHTML = '';
+    for (const vKey of editableVars) {
+      const labelTxt =
+        vKey === 'campaign'
+          ? 'Nama Produk / Campaign untuk {campaign}'
+          : `Nilai untuk {${vKey}}`;
+      const defaultPlaceholder =
+        vKey === 'campaign'
+          ? getActiveCampaignDisplayName()
+          : `Isi nilai {${vKey}}...`;
+
+      const row = document.createElement('label');
+      row.className = 'field-label';
+      row.innerHTML = `
+        <span>${escapeHtml(labelTxt)}</span>
+        <input type="text" data-var-key="${escapeHtml(vKey)}" value="${escapeHtml(state.blastVarOverrides[vKey] ?? (vKey === 'campaign' ? getActiveCampaignDisplayName() : ''))}" placeholder="${escapeHtml(defaultPlaceholder)}" />
+      `;
+      row.querySelector('input').addEventListener('input', (e) => {
+        state.blastVarOverrides[vKey] = e.target.value;
+        renderBlastPreviewOnly();
+      });
+      varsContainer.appendChild(row);
+    }
+  }
+
+  renderBlastPreviewOnly();
+}
+
+function renderBlastPreviewOnly() {
+  const previewEl = el('blastPreviewText');
+  const activeTpls = state.blastTemplates.filter((t) => t.active && t.text.trim());
+  if (activeTpls.length === 0) {
+    previewEl.textContent = 'Isi minimal 1 template aktif untuk melihat preview.';
+    return;
+  }
+  const firstItem = state.queue[0] || { phone: '6281234567890', labelName: 'kreator_contoh', qtyVt: 2, videosCount: 0 };
+  previewEl.textContent = renderBlastMessage(activeTpls[0].text, firstItem);
+}
+
+function renderBlastTemplates() {
+  const listEl = el('blastTemplatesList');
+  listEl.innerHTML = '';
+
+  state.blastTemplates.forEach((tpl, idx) => {
+    const card = document.createElement('div');
+    card.className = 'blast-tpl-card';
+    card.innerHTML = `
+      <div class="blast-tpl-head">
+        <label class="chk-inline">
+          <input type="checkbox" data-act="toggle" ${tpl.active ? 'checked' : ''} />
+          <span>Template #${idx + 1}</span>
+        </label>
+        ${state.blastTemplates.length > 1 ? '<button class="text-btn danger" data-act="del">Hapus</button>' : ''}
+      </div>
+      <textarea data-act="edit" placeholder="Tulis template pesan...">${escapeHtml(tpl.text)}</textarea>
+    `;
+
+    const ta = card.querySelector('textarea');
+    ta.addEventListener('focus', () => {
+      state.blastActiveTextareaIdx = idx;
+    });
+    ta.addEventListener('input', (e) => {
+      state.blastTemplates[idx].text = e.target.value;
+      saveBlastTemplatesToStorage();
+      renderBlastVarsAndPreview();
+    });
+
+    card.querySelector('[data-act="toggle"]').addEventListener('change', (e) => {
+      state.blastTemplates[idx].active = Boolean(e.target.checked);
+      saveBlastTemplatesToStorage();
+      renderBlastVarsAndPreview();
+    });
+
+    const delBtn = card.querySelector('[data-act="del"]');
+    if (delBtn) {
+      delBtn.addEventListener('click', () => {
+        state.blastTemplates.splice(idx, 1);
+        if (state.blastActiveTextareaIdx >= state.blastTemplates.length) {
+          state.blastActiveTextareaIdx = Math.max(0, state.blastTemplates.length - 1);
+        }
+        saveBlastTemplatesToStorage();
+        renderBlastTemplates();
+        renderBlastVarsAndPreview();
+      });
+    }
+
+    listEl.appendChild(card);
+  });
+
+  renderBlastVarsAndPreview();
+}
+
+function renderBlastQueueList() {
+  const countBadge = el('blastTargetCountBadge');
+  const summaryTxt = el('blastTargetSummaryText');
+  const listEl = el('blastQueueList');
+
+  const total = state.queue.length;
+  const sentCount = state.queue.filter((q) => state.blastStatusByPhone[q.phone]?.status === 'sent').length;
+  countBadge.textContent = `${total} Nomor`;
+
+  if (total === 0) {
+    summaryTxt.textContent = 'Belum ada nomor di antrean. Tarik dari Campaign TNT atau Paste Nomor di tab Antrean.';
+    listEl.innerHTML = '<div class="empty-state small">Antrean kosong.</div>';
+    return;
+  }
+
+  summaryTxt.textContent = `${total} nomor siap blast (${sentCount} terkirim). Template aktif akan diacak otomatis ke tiap kreator.`;
+  listEl.innerHTML = '';
+
+  state.queue.forEach((item) => {
+    const ctx = state.contextsByPhone[item.phone];
+    const uname = ctx?.creator?.username || ctx?.staging?.username || null;
+    const st = state.blastStatusByPhone[item.phone] || { status: 'pending', note: '' };
+
+    let pill = '<span class="wa-pill no_chat">Menunggu</span>';
+    if (st.status === 'sent') pill = '<span class="wa-pill has_chat">✅ Terkirim</span>';
+    else if (st.status === 'error') pill = `<span class="wa-pill unread" title="${escapeHtml(st.note || '')}">❌ Gagal</span>`;
+    else if (st.status === 'sending') pill = '<span class="wa-pill has_chat">⏳ Mengirim...</span>';
+
+    const row = document.createElement('div');
+    row.className = 'queue-item';
+    row.innerHTML = `
+      <div class="queue-item-main">
+        <div class="queue-item-top">
+          <span class="q-phone">${escapeHtml(item.phone)}</span>
+          ${uname ? `<span class="q-username">@${escapeHtml(uname)}</span>` : ''}
+        </div>
+        <div class="q-sub">${escapeHtml(st.note || item.labelName || '-')}</div>
+      </div>
+      <div class="queue-item-right">${pill}</div>
+    `;
+    listEl.appendChild(row);
+  });
+}
+
+function renderBlastTab() {
+  renderBlastTemplates();
+  renderBlastQueueList();
+}
+
+el('btnAddBlastTemplate').addEventListener('click', () => {
+  state.blastTemplates.push({
+    id: `tpl_${Date.now()}`,
+    active: true,
+    text: 'Halo kak {username}, follow up {campaign} ya kak 🙏',
+  });
+  state.blastActiveTextareaIdx = state.blastTemplates.length - 1;
+  saveBlastTemplatesToStorage();
+  renderBlastTemplates();
+});
+
+el('blastVarChips').querySelectorAll('[data-ins]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const token = btn.getAttribute('data-ins') || '';
+    const textareas = el('blastTemplatesList').querySelectorAll('textarea');
+    const ta = textareas[state.blastActiveTextareaIdx] || textareas[0];
+    if (!ta) return;
+    const idx = Array.from(textareas).indexOf(ta);
+    const start = ta.selectionStart ?? ta.value.length;
+    const end = ta.selectionEnd ?? ta.value.length;
+    const nextVal = ta.value.slice(0, start) + token + ta.value.slice(end);
+    ta.value = nextVal;
+    if (state.blastTemplates[idx]) {
+      state.blastTemplates[idx].text = nextVal;
+      saveBlastTemplatesToStorage();
+      renderBlastVarsAndPreview();
+    }
+    ta.focus();
+    ta.setSelectionRange(start + token.length, start + token.length);
+  });
+});
+
+el('btnBlastResetStatus').addEventListener('click', () => {
+  if (state.blastRunning) return;
+  state.blastStatusByPhone = {};
+  renderBlastQueueList();
+  el('blastProgressWrap').classList.add('hidden');
+});
+
+async function sleepWithBlastControls(seconds, labelPrefix) {
+  const totalMs = Math.max(0, Math.round(seconds * 1000));
+  const stepMs = 250;
+  let elapsed = 0;
+  while (elapsed < totalMs) {
+    if (state.blastStopRequested) return false;
+    while (state.blastPaused) {
+      if (state.blastStopRequested) return false;
+      el('blastProgressText').textContent = `⏸️ Dijeda — ${labelPrefix}`;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    const remSec = Math.ceil((totalMs - elapsed) / 1000);
+    el('blastProgressText').textContent = `${labelPrefix} (${remSec}s)...`;
+    await new Promise((r) => setTimeout(r, stepMs));
+    elapsed += stepMs;
+  }
+  return true;
+}
+
+function setBlastRunningUi(running) {
+  el('btnStartBlast').classList.toggle('hidden', running);
+  el('btnPauseBlast').classList.toggle('hidden', !running);
+  el('btnStopBlast').classList.toggle('hidden', !running);
+}
+
+el('btnPauseBlast').addEventListener('click', () => {
+  state.blastPaused = !state.blastPaused;
+  el('btnPauseBlast').textContent = state.blastPaused ? '▶ Lanjut' : '⏸️ Pause';
+});
+
+el('btnStopBlast').addEventListener('click', () => {
+  state.blastStopRequested = true;
+  state.blastPaused = false;
+});
+
+el('btnStartBlast').addEventListener('click', async () => {
+  const activeTpls = state.blastTemplates.filter((t) => t.active && t.text.trim());
+  if (activeTpls.length === 0) {
+    showAlert('blastAlert', 'Aktifkan dan isi minimal 1 template pesan.', false);
+    return;
+  }
+
+  const targets = state.queue.filter((q) => state.blastStatusByPhone[q.phone]?.status !== 'sent');
+  if (targets.length === 0) {
+    showAlert('blastAlert', 'Tidak ada nomor pending di antrean (atau klik Reset Status).', false);
+    return;
+  }
+
+  const delayMin = Math.max(1, Number(el('inputBlastDelayMin').value || 4));
+  const delayMax = Math.max(delayMin, Number(el('inputBlastDelayMax').value || delayMin));
+  const batchSize = Math.max(1, Number(el('inputBlastBatchSize').value || 10));
+  const batchDelay = Math.max(0, Number(el('inputBlastBatchDelay').value || 60));
+  const autoSend = el('selectBlastSendMode').value === 'auto';
+  const autoTagCampId = Number(el('selectBlastAutoTagCampaign').value || 0);
+  const autoTagStatus = el('selectBlastAutoTagStatus').value;
+
+  state.blastRunning = true;
+  state.blastPaused = false;
+  state.blastStopRequested = false;
+  el('btnPauseBlast').textContent = '⏸️ Pause';
+  setBlastRunningUi(true);
+  el('blastProgressWrap').classList.remove('hidden');
+
+  const totalBatches = Math.ceil(targets.length / batchSize);
+  let sentInBatch = 0;
+  let processed = 0;
+
+  for (let i = 0; i < targets.length; i++) {
+    if (state.blastStopRequested) break;
+    while (state.blastPaused) {
+      if (state.blastStopRequested) break;
+      el('blastProgressText').textContent = '⏸️ Blast dijeda...';
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    if (state.blastStopRequested) break;
+
+    const item = targets[i];
+    const currentBatch = Math.floor(i / batchSize) + 1;
+    state.blastStatusByPhone[item.phone] = { status: 'sending', note: 'Membuka chat...' };
+    renderBlastQueueList();
+
+    el('blastProgressText').textContent = `Batch ${currentBatch}/${totalBatches} • Mengirim ${i + 1}/${targets.length} (${item.phone})...`;
+
+    const chosenTpl = activeTpls[Math.floor(Math.random() * activeTpls.length)];
+    const finalMsg = renderBlastMessage(chosenTpl.text, item);
+
+    const res = await sendBg({
+      type: 'WA_BLAST_SEND_STEP',
+      phone: item.phone,
+      text: finalMsg,
+      autoSend,
+    });
+
+    processed++;
+    el('blastProgressFill').style.width = `${Math.round((processed / targets.length) * 100)}%`;
+
+    if (res?.success) {
+      state.blastStatusByPhone[item.phone] = {
+        status: 'sent',
+        note: autoSend ? `Terkirim (${chosenTpl.id})` : 'Draft terisi',
+      };
+      if (autoSend && autoTagCampId > 0) {
+        sendBg({
+          type: 'SAVE_WA_TAG',
+          phone: item.phone,
+          campaignId: autoTagCampId,
+          statusFollowup: autoTagStatus,
+          waAccount: state.config.waAccountLabel || 'WA Web',
+          lastChatDirection: 'out',
+          lastChatAt: new Date().toISOString(),
+        }).catch(() => {});
+      }
+    } else {
+      state.blastStatusByPhone[item.phone] = {
+        status: 'error',
+        note: res?.error || 'Gagal kirim',
+      };
+    }
+    renderBlastQueueList();
+
+    sentInBatch++;
+    const hasMore = i < targets.length - 1;
+    if (!hasMore || state.blastStopRequested) break;
+
+    if (sentInBatch >= batchSize && batchDelay > 0) {
+      sentInBatch = 0;
+      const ok = await sleepWithBlastControls(
+        batchDelay,
+        `Jeda Batch ${currentBatch}/${totalBatches}`
+      );
+      if (!ok) break;
+    } else {
+      const randSec = delayMin + Math.random() * (delayMax - delayMin);
+      const ok = await sleepWithBlastControls(
+        randSec,
+        `Jeda chat berikutnya (${i + 1}/${targets.length})`
+      );
+      if (!ok) break;
+    }
+  }
+
+  const stopped = state.blastStopRequested;
+  state.blastRunning = false;
+  state.blastPaused = false;
+  state.blastStopRequested = false;
+  setBlastRunningUi(false);
+  el('blastProgressText').textContent = stopped
+    ? `⏹️ Blast dihentikan (${processed}/${targets.length} diproses).`
+    : `✅ Selesai! ${processed}/${targets.length} nomor diproses.`;
 });
 
 el('btnClearQueue').addEventListener('click', () => {

@@ -1141,6 +1141,78 @@
     };
   }
 
+  function findComposeBox() {
+    return (
+      document.querySelector('#main footer [contenteditable="true"][data-tab]') ||
+      document.querySelector('#main footer [contenteditable="true"][data-lexical-editor="true"]') ||
+      document.querySelector('footer [contenteditable="true"]')
+    );
+  }
+
+  function findSendButton() {
+    const direct =
+      document.querySelector('#main footer button[aria-label="Send"]') ||
+      document.querySelector('#main footer button[aria-label="Kirim"]') ||
+      document.querySelector('#main footer button[data-tab="11"]');
+    if (direct) return direct;
+    const icon = document.querySelector('#main footer span[data-icon="send"], #main footer span[data-icon="wds-ic-send-filled"]');
+    return icon ? icon.closest('button') : null;
+  }
+
+  function checkInvalidPhoneModal() {
+    const modal = document.querySelector('[data-testid="popup-controls-ok"], div[role="dialog"]');
+    if (!modal) return false;
+    const txt = (modal.textContent || '').toLowerCase();
+    if (
+      txt.includes('invalid') ||
+      txt.includes('tidak valid') ||
+      txt.includes('not on whatsapp') ||
+      txt.includes('tidak terdaftar')
+    ) {
+      const okBtn =
+        document.querySelector('[data-testid="popup-controls-ok"]') ||
+        modal.querySelector('button');
+      if (okBtn) okBtn.click();
+      return true;
+    }
+    return false;
+  }
+
+  async function sendMessageToActiveChat(text, autoSend = true) {
+    const deadline = Date.now() + 10000;
+    let composeEl = null;
+    while (Date.now() < deadline) {
+      if (checkInvalidPhoneModal()) {
+        return { success: false, error: 'Nomor tidak terdaftar di WhatsApp.' };
+      }
+      composeEl = findComposeBox();
+      if (composeEl) break;
+      await sleep(300);
+    }
+
+    if (!composeEl) {
+      return { success: false, error: 'Kolom ketik WA Web tidak muncul (timeout).' };
+    }
+
+    await setEditableText(composeEl, String(text || ''));
+    await sleep(300);
+
+    if (!autoSend) {
+      return { success: true, sent: false };
+    }
+
+    const sendBtn = findSendButton();
+    if (sendBtn) {
+      sendBtn.click();
+    } else {
+      composeEl.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true })
+      );
+    }
+    await sleep(450);
+    return { success: true, sent: true };
+  }
+
   function findSearchInput() {
     const selectors = [
       '[data-testid="chat-list-search-container"] [contenteditable="true"]',
@@ -1349,16 +1421,18 @@
           return;
         }
         if (message.type === 'INSERT_DRAFT_TEXT') {
-          const composeEl =
-            document.querySelector('#main footer [contenteditable="true"][data-tab]') ||
-            document.querySelector('footer [contenteditable="true"][data-lexical-editor="true"]') ||
-            document.querySelector('footer [contenteditable="true"]');
+          const composeEl = findComposeBox();
           if (!composeEl) {
             sendResponse({ success: false, error: 'Kolom ketik pesan WA Web tidak ditemukan.' });
             return;
           }
           await setEditableText(composeEl, String(message.text || ''));
           sendResponse({ success: true });
+          return;
+        }
+        if (message.type === 'SEND_MESSAGE_TO_ACTIVE_CHAT') {
+          const res = await sendMessageToActiveChat(message.text || '', message.autoSend !== false);
+          sendResponse(res);
           return;
         }
         sendResponse({ success: false, error: 'Perintah tidak dikenali.' });

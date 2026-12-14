@@ -7,6 +7,7 @@ const STORAGE_KEYS = {
   QUEUE_INDEX: 'tnt_wa_queue_index',
   VT_CART: 'tnt_wa_vt_cart',
   CAMPAIGNS: 'tnt_wa_campaigns',
+  BLAST_TEMPLATES: 'tnt_wa_blast_templates',
 };
 
 const DEFAULT_BASE_URL = 'https://campaign.tntkreatif.com';
@@ -335,6 +336,76 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             }),
           });
           sendResponse(data);
+          return;
+        }
+
+        case 'GET_BLAST_TEMPLATES': {
+          const res = await getStorage([STORAGE_KEYS.BLAST_TEMPLATES]);
+          sendResponse({
+            success: true,
+            templates: Array.isArray(res[STORAGE_KEYS.BLAST_TEMPLATES]) ? res[STORAGE_KEYS.BLAST_TEMPLATES] : [],
+          });
+          return;
+        }
+
+        case 'SAVE_BLAST_TEMPLATES': {
+          await setStorage({
+            [STORAGE_KEYS.BLAST_TEMPLATES]: Array.isArray(message.templates) ? message.templates : [],
+          });
+          sendResponse({ success: true });
+          return;
+        }
+
+        case 'WA_BLAST_SEND_STEP': {
+          const tab = await findWhatsAppTab();
+          if (!tab || !tab.id) {
+            sendResponse({ success: false, error: 'Tab WhatsApp Web (web.whatsapp.com) belum terbuka.' });
+            return;
+          }
+
+          const openRes = await sendToWhatsAppTab({
+            type: 'OPEN_CHAT_BY_PHONE',
+            phone: message.phone,
+          });
+
+          if (!openRes?.success) {
+            sendResponse(openRes || { success: false, error: 'Gagal membuka chat.' });
+            return;
+          }
+
+          if (openRes.method === 'needs_navigate' && openRes.phone) {
+            await chrome.tabs.update(tab.id, {
+              url: `https://web.whatsapp.com/send?phone=${encodeURIComponent(openRes.phone)}`,
+            });
+
+            // Tunggu tab selesai load dan content script siap menerima pesan
+            const deadline = Date.now() + 20000;
+            let sendRes = null;
+            while (Date.now() < deadline) {
+              await new Promise((r) => setTimeout(r, 900));
+              try {
+                const tInfo = await chrome.tabs.get(tab.id);
+                if (tInfo.status !== 'complete') continue;
+                sendRes = await chrome.tabs.sendMessage(tab.id, {
+                  type: 'SEND_MESSAGE_TO_ACTIVE_CHAT',
+                  text: message.text || '',
+                  autoSend: message.autoSend !== false,
+                });
+                if (sendRes) break;
+              } catch {
+                // Content script belum siap setelah reload, coba lagi
+              }
+            }
+            sendResponse(sendRes || { success: false, error: 'Timeout menunggu WA Web terbuka.' });
+            return;
+          }
+
+          const sendRes = await sendToWhatsAppTab({
+            type: 'SEND_MESSAGE_TO_ACTIVE_CHAT',
+            text: message.text || '',
+            autoSend: message.autoSend !== false,
+          });
+          sendResponse(sendRes);
           return;
         }
 
