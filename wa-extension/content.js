@@ -1272,17 +1272,14 @@
       return;
     }
 
-    // ContentEditable Lexical/Draft editor di WA Web
-    const sel = window.getSelection();
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    sel.removeAllRanges();
-    sel.addRange(range);
+    // ContentEditable Lexical editor di WA Web:
+    // execCommand('selectAll') + 'delete' + 'insertText' sudah memicu event input native Lexical.
+    // Jangan dispatch InputEvent('input', { data: value }) lagi karena menyebabkan teks masuk 2x!
+    document.execCommand('selectAll', false, null);
     document.execCommand('delete', false, null);
     if (value) {
       document.execCommand('insertText', false, value);
     }
-    el.dispatchEvent(new InputEvent('input', { bubbles: true, data: value || '' }));
   }
 
   async function searchAndInspectRow(phone) {
