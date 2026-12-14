@@ -1,6 +1,7 @@
 (() => {
   let stopCheckFlag = false;
   let lastActiveTargetPhone = null;
+  let lastActiveOpenedHeader = null;
   let lastSnapshotSignature = '';
   let observerTimer = null;
   let chatListTimer = null;
@@ -422,7 +423,7 @@
     if (!mainEl) return;
     ensureInpageStyles();
 
-    const phone = snap?.detectedPhone || lastActiveTargetPhone || null;
+    const phone = snap?.detectedPhone || null;
     const ctx = phone ? inpageContextCache[phone] || null : null;
 
     renderQuickReplyBar(ctx, snap);
@@ -983,19 +984,31 @@
     return { sentAtIso: null, senderName };
   }
 
-  function detectPhoneFromDom() {
-    // 1. Cek subtitle/secondary title di Contact Info Drawer jika terbuka
+  function getActiveHeaderTitle() {
+    return (
+      document.querySelector('[data-testid="conversation-info-header-chat-title"]')?.textContent?.trim() ||
+      document.querySelector('#main header span[dir="auto"]')?.textContent?.trim() ||
+      document.querySelector('#main header span[title]')?.getAttribute('title')?.trim() ||
+      null
+    );
+  }
+
+  function detectPhoneFromDom(headerTitle) {
+    // 1. Cek header chat aktif (#main header) & Contact Info Drawer
     const infoSelectors = [
+      '[data-testid="conversation-info-header-chat-title"]',
+      '#main header span[dir="auto"]',
+      '#main header span[title]',
       '[data-testid="contact-info-secondary-title"]',
       '[data-testid="contact-info-subtitle selectable-text"]',
-      '[data-testid="conversation-info-header-chat-title"]',
       '[data-testid="chat-subtitle"]',
     ];
 
     for (const sel of infoSelectors) {
-      const el = document.querySelector(sel);
-      if (el && el.textContent) {
-        const match = el.textContent.match(/(\+?\d[\d\s\-().]{7,20}\d)/);
+      const nodes = Array.from(document.querySelectorAll(sel));
+      for (const el of nodes) {
+        const raw = el.getAttribute?.('title') || el.textContent || '';
+        const match = raw.match(/(\+?\d[\d\s\-().]{7,20}\d)/);
         if (match) {
           const norm = normalizePhone(match[1]);
           if (norm) return norm;
@@ -1010,8 +1023,18 @@
       if (norm) return norm;
     }
 
-    // 3. Fallback ke target nomor terakhir yang diklik dari antrean Side Panel
-    return lastActiveTargetPhone;
+    // 3. Gunakan lastActiveTargetPhone HANYA jika header chat masih sama dengan chat yang dibuka dari Side Panel
+    if (lastActiveTargetPhone && lastActiveOpenedHeader && headerTitle && headerTitle === lastActiveOpenedHeader) {
+      return lastActiveTargetPhone;
+    }
+
+    // Jika user berpindah ke chat lain secara manual, bersihkan target lama agar tidak nyangkut
+    if (headerTitle && lastActiveOpenedHeader && headerTitle !== lastActiveOpenedHeader) {
+      lastActiveTargetPhone = null;
+      lastActiveOpenedHeader = null;
+    }
+
+    return null;
   }
 
   function extractActiveChatSnapshot() {
@@ -1020,11 +1043,8 @@
       return { hasOpenChat: false };
     }
 
-    const headerTitle =
-      document.querySelector('[data-testid="conversation-info-header-chat-title"]')?.textContent?.trim() ||
-      null;
-
-    const detectedPhone = detectPhoneFromDom();
+    const headerTitle = getActiveHeaderTitle();
+    const detectedPhone = detectPhoneFromDom(headerTitle);
     const rowNodes = Array.from(mainEl.querySelectorAll('div[data-id][data-testid^="conv-msg-"]'));
 
     const allMessages = [];
@@ -1296,6 +1316,7 @@
     if (!phone) return { success: false, error: 'Nomor WhatsApp tidak valid.' };
 
     lastActiveTargetPhone = phone;
+    lastActiveOpenedHeader = null;
 
     // 1. Coba buka cepat lewat Search Box jika sudah pernah ada riwayat chat (tanpa reload)
     const searchRes = await searchAndInspectRow(phone);
@@ -1307,6 +1328,7 @@
       await sleep(350);
       await clearSearchBox();
       await sleep(500);
+      lastActiveOpenedHeader = getActiveHeaderTitle();
       const snapshot = extractActiveChatSnapshot();
       return { success: true, method: 'search', phone, snapshot };
     }
