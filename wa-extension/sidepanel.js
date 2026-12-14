@@ -85,16 +85,38 @@ function parseBulkInput(text) {
     .filter(Boolean);
 
   for (const line of lines) {
-    const m = line.match(/(\+?\d[\d\s\-().]{7,20}\d)/);
-    if (!m) continue;
-    const phone = normalizePhone(m[1]);
+    let phone = null;
+    let labelName = '';
+
+    // 1. Jika hasil copy-paste tabel (Tab / Pipe / Koma / >= 2 spasi), pisahkan kolom dulu agar angka di username (mis. Siska285) tidak menyatu dengan nomor WA
+    const cols = line.split(/\t|\||,|(?:\s{2,})/).map((s) => s.trim()).filter(Boolean);
+    if (cols.length >= 2) {
+      const phoneColIdx = cols.findIndex((c) => !/[a-zA-Z]/.test(c) && Boolean(normalizePhone(c)));
+      if (phoneColIdx !== -1) {
+        phone = normalizePhone(cols[phoneColIdx]);
+        labelName = cols
+          .filter((_, idx) => idx !== phoneColIdx)
+          .join(' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+      }
+    }
+
+    // 2. Fallback untuk 1 baris bebas (mis. "Budi 08123456789")
+    if (!phone) {
+      const m = line.match(/(?:^|[^a-zA-Z0-9_])(\+?\d[\d \-().]{7,20}\d)(?=$|[^a-zA-Z0-9_])/);
+      if (!m) continue;
+      phone = normalizePhone(m[1]);
+      if (!phone) continue;
+      labelName = line
+        .replace(m[1], ' ')
+        .replace(/[\t|,:-]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
     if (!phone || seen.has(phone)) continue;
     seen.add(phone);
-    const labelName = line
-      .replace(m[0], ' ')
-      .replace(/[\t|,:-]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
     out.push({
       phone,
       labelName: labelName.length >= 2 ? labelName : null,
