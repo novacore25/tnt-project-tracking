@@ -1323,6 +1323,97 @@
     }
   }
 
+  function findNewChatButton() {
+    const direct =
+      document.querySelector('[data-testid="new-chat-btn"]') ||
+      document.querySelector('button[aria-label*="Obrolan baru"], button[aria-label*="New chat"]');
+    if (direct) return direct;
+    const titles = Array.from(document.querySelectorAll('svg title'));
+    for (const t of titles) {
+      if (t.textContent?.trim() === 'ic-add') {
+        const btn = t.closest('button, [role="button"]');
+        if (btn) return btn;
+      }
+    }
+    return null;
+  }
+
+  function closeNewChatDrawer() {
+    const backBtn =
+      document.querySelector('[data-testid="back"]') ||
+      document.querySelector('button[aria-label*="Kembali"], button[aria-label*="Back"]');
+    if (backBtn) {
+      backBtn.click();
+      return;
+    }
+    const titles = Array.from(document.querySelectorAll('svg title'));
+    for (const t of titles) {
+      const txt = t.textContent?.trim() || '';
+      if (txt === 'back' || txt === 'ic-arrow-back' || txt === 'arrow-back') {
+        const btn = t.closest('button, [role="button"]');
+        if (btn) {
+          btn.click();
+          return;
+        }
+      }
+    }
+  }
+
+  async function openViaNewChatDrawer(phone) {
+    const newChatBtn = findNewChatButton();
+    if (!newChatBtn) return { supported: false };
+
+    ['mousedown', 'mouseup', 'click'].forEach((evt) => {
+      newChatBtn.dispatchEvent(new MouseEvent(evt, { bubbles: true, cancelable: true, view: window }));
+    });
+    await sleep(500);
+
+    // Cari input pencarian di dalam panel Obrolan Baru
+    const inputEl =
+      document.querySelector('#app div[role="textbox"][contenteditable="true"]') ||
+      findSearchInput();
+    if (!inputEl) {
+      closeNewChatDrawer();
+      return { supported: false };
+    }
+
+    await setEditableText(inputEl, `+${phone}`);
+    const tailDigits = phone.slice(-8);
+    const deadline = Date.now() + 4000;
+    let matchedRow = null;
+
+    while (Date.now() < deadline) {
+      await sleep(300);
+      const candidates = Array.from(
+        document.querySelectorAll('[role="listitem"], [data-testid="cell-frame-container"], [role="button"]')
+      );
+      for (const el of candidates) {
+        if (el.closest('#main')) continue;
+        const txtDigits = (el.textContent || '').replace(/\D/g, '');
+        if (txtDigits.includes(tailDigits)) {
+          matchedRow = el;
+          break;
+        }
+      }
+      if (matchedRow) break;
+    }
+
+    if (!matchedRow) {
+      closeNewChatDrawer();
+      return { supported: true, found: false, error: 'Nomor tidak terdaftar di WhatsApp.' };
+    }
+
+    const clickTarget =
+      matchedRow.querySelector('[role="gridcell"], [data-testid="cell-frame-title"]') || matchedRow;
+    ['mousedown', 'mouseup', 'click'].forEach((evt) => {
+      clickTarget.dispatchEvent(new MouseEvent(evt, { bubbles: true, cancelable: true, view: window }));
+    });
+    await sleep(550);
+    lastActiveOpenedHeader = getActiveHeaderTitle();
+    const snapshot = extractActiveChatSnapshot();
+    return { supported: true, found: true, snapshot };
+  }
+
   async function openChatByPhone(rawPhone) {
     const phone = normalizePhone(rawPhone);
     if (!phone) return { success: false, error: 'Nomor WhatsApp tidak valid.' };
@@ -1347,7 +1438,16 @@
 
     await clearSearchBox();
 
-    // 2. Fallback untuk nomor baru: minta background.js navigasi tab WA Web ke /send?phone=...
+    // 2. Buka lewat drawer "Obrolan Baru" (tanpa reload tab WA Web!)
+    const drawerRes = await openViaNewChatDrawer(phone);
+    if (drawerRes.supported) {
+      if (drawerRes.found) {
+        return { success: true, method: 'new_chat_drawer', phone, snapshot: drawerRes.snapshot };
+      }
+      return { success: false, error: drawerRes.error || 'Nomor tidak terdaftar di WhatsApp.' };
+    }
+
+    // 3. Fallback terakhir jika tombol Obrolan Baru tidak ditemukan: navigasi URL
     return { success: true, method: 'needs_navigate', phone };
   }
 
