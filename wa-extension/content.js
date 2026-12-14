@@ -994,19 +994,17 @@
   }
 
   function detectPhoneFromDom(headerTitle) {
-    // 1. Cek header chat aktif (#main header) & Contact Info Drawer
-    const infoSelectors = [
-      '[data-testid="conversation-info-header-chat-title"]',
+    // 1. Cek header chat aktif (#main header)
+    const headerSelectors = [
+      '#main header [data-testid="conversation-info-header-chat-title"]',
       '#main header span[dir="auto"]',
       '#main header span[title]',
-      '[data-testid="contact-info-secondary-title"]',
-      '[data-testid="contact-info-subtitle selectable-text"]',
-      '[data-testid="chat-subtitle"]',
     ];
 
-    for (const sel of infoSelectors) {
+    for (const sel of headerSelectors) {
       const nodes = Array.from(document.querySelectorAll(sel));
       for (const el of nodes) {
+        if (el.closest('#tnt-wa-inpage-bar')) continue;
         const raw = el.getAttribute?.('title') || el.textContent || '';
         const match = raw.match(/(\+?\d[\d\s\-().]{7,20}\d)/);
         if (match) {
@@ -1016,19 +1014,36 @@
       }
     }
 
-    // 2. Cek parameter URL jika baru membuka ?phone=...
-    const urlPhone = new URLSearchParams(window.location.search).get('phone');
-    if (urlPhone) {
-      const norm = normalizePhone(urlPhone);
-      if (norm) return norm;
+    // 2. Cek atribut data-id pada bubble pesan di #main (mengandung <nomor>@c.us meski kontak sudah disave namanya!)
+    const msgWithJid = document.querySelector('#main div[data-id*="@c.us"]');
+    if (msgWithJid) {
+      const dataId = msgWithJid.getAttribute('data-id') || '';
+      const jidMatch = dataId.match(/(?:true|false)_(\d{9,15})@c\.us/i);
+      if (jidMatch) {
+        const norm = normalizePhone(jidMatch[1]);
+        if (norm) return norm;
+      }
     }
 
-    // 3. Gunakan lastActiveTargetPhone HANYA jika header chat masih sama dengan chat yang dibuka dari Side Panel
+    // 3. Cek panel Info Kontak di kanan jika sedang terbuka
+    const drawer = document.querySelector('[data-testid="contact-info-drawer"], div[aria-label="Info kontak"], div[aria-label="Contact info"]');
+    if (drawer) {
+      const spans = Array.from(drawer.querySelectorAll('span[dir="auto"], span.selectable-text'));
+      for (const sp of spans) {
+        const raw = sp.textContent || '';
+        const match = raw.match(/(\+?\d[\d\s\-().]{7,20}\d)/);
+        if (match) {
+          const norm = normalizePhone(match[1]);
+          if (norm) return norm;
+        }
+      }
+    }
+
+    // 4. Gunakan lastActiveTargetPhone HANYA jika header chat masih sama dengan chat yang dibuka dari Side Panel
     if (lastActiveTargetPhone && lastActiveOpenedHeader && headerTitle && headerTitle === lastActiveOpenedHeader) {
       return lastActiveTargetPhone;
     }
 
-    // Jika user berpindah ke chat lain secara manual, bersihkan target lama agar tidak nyangkut
     if (headerTitle && lastActiveOpenedHeader && headerTitle !== lastActiveOpenedHeader) {
       lastActiveTargetPhone = null;
       lastActiveOpenedHeader = null;
