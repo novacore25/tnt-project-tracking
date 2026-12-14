@@ -87,15 +87,29 @@
         <button class="tab-btn" data-tab="campaign" id="tabCampaign">Tarik Campaign TNT</button>
       </div>
 
-      <!-- Mode Paste Manual -->
+      <!-- Mode Paste Manual (Mini Excel) -->
       <div class="tab-pane" id="panePaste">
         <textarea
           id="inputPasteNumbers"
-          rows="3"
-          placeholder="Paste nomor WA dari catatan/Excel di sini (0812..., +62..., atau Nama | 0812...)"></textarea>
+          rows="2"
+          placeholder="Paste cepat dari Excel/Sheets (2 kolom: username + no WA, atau nomor saja)..."></textarea>
+        <div class="mini-excel-wrap">
+          <table class="mini-excel-table">
+            <thead>
+              <tr>
+                <th style="width:24px;">#</th>
+                <th>Username</th>
+                <th>No. WhatsApp</th>
+                <th style="width:24px;"></th>
+              </tr>
+            </thead>
+            <tbody id="miniExcelBody"></tbody>
+          </table>
+        </div>
         <div class="btn-row mt-8">
+          <button class="btn btn-outline btn-xs" id="btnAddExcelRow">+ Baris</button>
           <button class="btn btn-primary flex-1" id="btnLoadPaste">Muat &amp; Cocokkan DB</button>
-          <button class="btn btn-ghost" id="btnClearQueue" title="Kosongkan antrean">Reset</button>
+          <button class="btn btn-ghost" id="btnClearQueue" title="Kosongkan antrean &amp; tabel">Reset</button>
         </div>
       </div>
 

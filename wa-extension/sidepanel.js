@@ -50,6 +50,11 @@ const state = {
   blastRunning: false,
   blastPaused: false,
   blastStopRequested: false,
+  miniExcelRows: [
+    { username: '', phone: '' },
+    { username: '', phone: '' },
+    { username: '', phone: '' },
+  ],
 };
 
 const el = (id) => document.getElementById(id);
@@ -790,6 +795,7 @@ async function init() {
   }
 
   renderConnectionBanner();
+  renderMiniExcelTable();
   renderQueue();
   renderActiveContext();
   renderBlastTab();
@@ -857,10 +863,103 @@ el('tabCampaign').addEventListener('click', () => {
   el('panePaste').classList.add('hidden');
 });
 
+function renderMiniExcelTable() {
+  const tbody = el('miniExcelBody');
+  if (!tbody) return;
+  if (!Array.isArray(state.miniExcelRows) || state.miniExcelRows.length === 0) {
+    state.miniExcelRows = [{ username: '', phone: '' }];
+  }
+
+  tbody.innerHTML = '';
+  state.miniExcelRows.forEach((row, idx) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td class="mini-excel-idx">${idx + 1}</td>
+      <td><input type="text" class="mini-excel-input" data-col="username" placeholder="@username..." value="${escapeHtml(row.username || '')}" /></td>
+      <td><input type="text" class="mini-excel-input" data-col="phone" placeholder="0812..." value="${escapeHtml(row.phone || '')}" /></td>
+      <td><button type="button" class="mini-excel-del" title="Hapus baris">×</button></td>
+    `;
+
+    const uInput = tr.querySelector('[data-col="username"]');
+    const pInput = tr.querySelector('[data-col="phone"]');
+
+    uInput.addEventListener('input', (e) => {
+      state.miniExcelRows[idx].username = e.target.value;
+    });
+    pInput.addEventListener('input', (e) => {
+      state.miniExcelRows[idx].phone = e.target.value;
+    });
+
+    const handleCellPaste = (colName) => (e) => {
+      const pasted = e.clipboardData?.getData('text') || '';
+      if (!pasted.includes('\n') && !pasted.includes('\t')) return;
+      e.preventDefault();
+      const lines = pasted.split(/\r?\n/).map((l) => l.trimEnd()).filter(Boolean);
+      lines.forEach((line, offset) => {
+        const targetIdx = idx + offset;
+        while (state.miniExcelRows.length <= targetIdx) {
+          state.miniExcelRows.push({ username: '', phone: '' });
+        }
+        if (line.includes('\t')) {
+          const parts = line.split('\t').map((s) => s.trim());
+          state.miniExcelRows[targetIdx].username = parts[0] || '';
+          state.miniExcelRows[targetIdx].phone = parts[1] || '';
+        } else {
+          state.miniExcelRows[targetIdx][colName] = line.trim();
+        }
+      });
+      renderMiniExcelTable();
+    };
+
+    uInput.addEventListener('paste', handleCellPaste('username'));
+    pInput.addEventListener('paste', handleCellPaste('phone'));
+
+    tr.querySelector('.mini-excel-del').addEventListener('click', () => {
+      state.miniExcelRows.splice(idx, 1);
+      renderMiniExcelTable();
+    });
+
+    tbody.appendChild(tr);
+  });
+}
+
+el('inputPasteNumbers').addEventListener('input', () => {
+  const raw = el('inputPasteNumbers').value.trim();
+  if (!raw) return;
+  const parsed = parseBulkInput(raw);
+  if (parsed.length > 0) {
+    state.miniExcelRows = parsed.map((p) => ({
+      username: p.labelName || '',
+      phone: p.phone,
+    }));
+    renderMiniExcelTable();
+  }
+});
+
+el('btnAddExcelRow').addEventListener('click', () => {
+  state.miniExcelRows.push({ username: '', phone: '' });
+  renderMiniExcelTable();
+});
+
 el('btnLoadPaste').addEventListener('click', async () => {
-  const parsed = parseBulkInput(el('inputPasteNumbers').value);
+  const seen = new Set();
+  const parsed = [];
+  for (const r of state.miniExcelRows) {
+    const phone = normalizePhone(r.phone);
+    if (!phone || seen.has(phone)) continue;
+    seen.add(phone);
+    const uname = (r.username || '').trim();
+    parsed.push({
+      phone,
+      labelName: uname.length >= 1 ? uname : null,
+      waStatus: null,
+      waSnippet: null,
+      waTimestamp: null,
+    });
+  }
+
   if (parsed.length === 0) {
-    showAlert('tagAlert', 'Tidak ada nomor WA valid yang terdeteksi.', false);
+    showAlert('tagAlert', 'Tidak ada nomor WA valid di tabel. Isi kolom No. WhatsApp terlebih dahulu.', false);
     return;
   }
   state.queue = parsed;
@@ -1515,6 +1614,13 @@ el('btnStartBlast').addEventListener('click', async () => {
 el('btnClearQueue').addEventListener('click', () => {
   state.queue = [];
   state.queueIndex = -1;
+  state.miniExcelRows = [
+    { username: '', phone: '' },
+    { username: '', phone: '' },
+    { username: '', phone: '' },
+  ];
+  el('inputPasteNumbers').value = '';
+  renderMiniExcelTable();
   renderQueue();
 });
 

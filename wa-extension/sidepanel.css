@@ -1050,3 +1050,79 @@ textarea {
   background: #10b981;
   transition: width 0.25s ease;
 }
+
+/* Mini Excel Table */
+.mini-excel-wrap {
+  margin-top: 6px;
+  max-height: 165px;
+  overflow-y: auto;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #fff;
+}
+
+.mini-excel-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.mini-excel-table th {
+  position: sticky;
+  top: 0;
+  background: #f1f5f9;
+  color: #475569;
+  font-weight: 700;
+  text-align: left;
+  padding: 4px 6px;
+  border-bottom: 1px solid #cbd5e1;
+  z-index: 2;
+}
+
+.mini-excel-table td {
+  border-bottom: 1px solid #e2e8f0;
+  border-right: 1px solid #e2e8f0;
+  padding: 0;
+}
+
+.mini-excel-table td:last-child {
+  border-right: none;
+  text-align: center;
+}
+
+.mini-excel-idx {
+  text-align: center;
+  color: #94a3b8;
+  font-size: 10px;
+  background: #f8fafc;
+  padding: 4px 2px !important;
+}
+
+.mini-excel-input {
+  width: 100%;
+  box-sizing: border-box;
+  border: none;
+  outline: none;
+  padding: 4px 6px;
+  font-size: 11px;
+  font-family: inherit;
+  background: transparent;
+  color: #0f172a;
+}
+
+.mini-excel-input:focus {
+  background: #eef2ff;
+}
+
+.mini-excel-del {
+  border: none;
+  background: none;
+  color: #94a3b8;
+  cursor: pointer;
+  font-size: 12px;
+  padding: 2px 5px;
+}
+
+.mini-excel-del:hover {
+  color: #ef4444;
+}
