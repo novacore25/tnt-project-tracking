@@ -320,8 +320,14 @@ export default function CreatorPoolPage() {
         audience_age: acc.audience_age ?? curr.audience_age,
       }), {} as any);
       
+      const campNames = (c.campaign_creators || [])
+        .map((cc: any) => cc.campaign_nama)
+        .filter(Boolean)
+        .join(', ');
+
       return {
         'Username': c.username,
+        'Nomor WA': c.no_whatsapp_resolved || c.no_whatsapp || '',
         'Nama Asli': c.nama_asli || '',
         'Followers': snapshot.followers || 0,
         'Tier': snapshot.tier || '',
@@ -330,6 +336,7 @@ export default function CreatorPoolPage() {
         'GMV Video 30D': snapshot.gmv_30d_video || 0,
         'GMV Live 30D': snapshot.gmv_30d_live || 0,
         'Audience Age': snapshot.audience_age || '',
+        'Campaign Diikuti': campNames,
       };
     });
     exportToCSV(exportData, 'creator_pool_export');
@@ -1140,6 +1147,34 @@ export default function CreatorPoolPage() {
                         {loc.loc} {loc.pct}%
                       </span>
                     ))}
+                  </div>
+                )}
+
+                {/* Tag Campaign Pernah Diikuti */}
+                {Array.isArray(creator.campaign_creators) && creator.campaign_creators.length > 0 && (
+                  <div className="mt-1.5 pt-1.5 border-t border-slate-100 flex flex-wrap gap-1 items-center">
+                    {creator.campaign_creators.slice(0, 3).map((cc: any, idx: number) => {
+                      const badgeCls =
+                        cc.approval === 'approved'
+                          ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                          : cc.approval === 'pending'
+                            ? 'bg-amber-50 text-amber-700 border-amber-200'
+                            : 'bg-slate-100 text-slate-600 border-slate-200';
+                      return (
+                        <span
+                          key={idx}
+                          title={`${cc.campaign_nama || `Campaign #${cc.campaign_id}`} (${cc.approval})`}
+                          className={`px-1.5 py-0.5 border rounded text-[9.5px] font-bold truncate max-w-[130px] ${badgeCls}`}
+                        >
+                          🏷️ {cc.campaign_nama || `#${cc.campaign_id}`}
+                        </span>
+                      );
+                    })}
+                    {creator.campaign_creators.length > 3 && (
+                      <span className="px-1.5 py-0.5 bg-slate-100 text-slate-600 border border-slate-200 rounded text-[9.5px] font-bold">
+                        +{creator.campaign_creators.length - 3}
+                      </span>
+                    )}
                   </div>
                 )}
                 

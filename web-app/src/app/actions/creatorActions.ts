@@ -227,7 +227,20 @@ export async function fetchCreatorsPaginated(params: {
               GROUP BY creator_id
             )
             SELECT 
-              cr.id, cr.username, cr.nama_asli, cr.display_name, cr.mcn, cr.avatar_url, cr.link_account, cr.created_at, cr.added_by, cr.last_updated_by,
+              cr.id, cr.username, cr.nama_asli, cr.display_name, cr.mcn, cr.avatar_url, cr.link_account, cr.no_whatsapp, cr.created_at, cr.added_by, cr.last_updated_by,
+              COALESCE(
+                NULLIF(TRIM((
+                  SELECT ct.nomor FROM creator_contacts ct
+                  WHERE ct.creator_id = cr.id AND ct.status = 'aktif' AND ct.nomor IS NOT NULL AND TRIM(ct.nomor) != ''
+                  ORDER BY ct.id DESC LIMIT 1
+                )), ''),
+                NULLIF(TRIM((
+                  SELECT ct.nomor FROM creator_contacts ct
+                  WHERE ct.creator_id = cr.id AND ct.nomor IS NOT NULL AND TRIM(ct.nomor) != ''
+                  ORDER BY ct.id DESC LIMIT 1
+                )), ''),
+                NULLIF(TRIM(cr.no_whatsapp), '')
+              ) as no_whatsapp_resolved,
               (
                 SELECT json_agg(to_jsonb(cs) ORDER BY cs.tanggal_update DESC, cs.id DESC)
                 FROM creator_snapshots cs
@@ -241,11 +254,13 @@ export async function fetchCreatorsPaginated(params: {
               (
                 SELECT json_agg(json_build_object(
                   'campaign_id', cc.campaign_id,
+                  'campaign_nama', cmp.nama,
                   'approval', cc.approval,
                   'client_approval', cc.client_approval,
                   'tier', cc.tier
-                ))
+                ) ORDER BY cc.created_at DESC)
                 FROM campaign_creators cc
+                JOIN campaigns cmp ON cmp.id = cc.campaign_id
                 WHERE cc.creator_id = cr.id
               ) as campaign_creators
             FROM creators cr
@@ -274,7 +289,20 @@ export async function fetchCreatorsPaginated(params: {
       : [
           db.execute(sql`
             SELECT 
-              cr.id, cr.username, cr.nama_asli, cr.display_name, cr.mcn, cr.avatar_url, cr.link_account, cr.created_at, cr.added_by, cr.last_updated_by,
+              cr.id, cr.username, cr.nama_asli, cr.display_name, cr.mcn, cr.avatar_url, cr.link_account, cr.no_whatsapp, cr.created_at, cr.added_by, cr.last_updated_by,
+              COALESCE(
+                NULLIF(TRIM((
+                  SELECT ct.nomor FROM creator_contacts ct
+                  WHERE ct.creator_id = cr.id AND ct.status = 'aktif' AND ct.nomor IS NOT NULL AND TRIM(ct.nomor) != ''
+                  ORDER BY ct.id DESC LIMIT 1
+                )), ''),
+                NULLIF(TRIM((
+                  SELECT ct.nomor FROM creator_contacts ct
+                  WHERE ct.creator_id = cr.id AND ct.nomor IS NOT NULL AND TRIM(ct.nomor) != ''
+                  ORDER BY ct.id DESC LIMIT 1
+                )), ''),
+                NULLIF(TRIM(cr.no_whatsapp), '')
+              ) as no_whatsapp_resolved,
               (
                 SELECT json_agg(to_jsonb(cs) ORDER BY cs.tanggal_update DESC, cs.id DESC)
                 FROM creator_snapshots cs
@@ -288,11 +316,13 @@ export async function fetchCreatorsPaginated(params: {
               (
                 SELECT json_agg(json_build_object(
                   'campaign_id', cc.campaign_id,
+                  'campaign_nama', cmp.nama,
                   'approval', cc.approval,
                   'client_approval', cc.client_approval,
                   'tier', cc.tier
-                ))
+                ) ORDER BY cc.created_at DESC)
                 FROM campaign_creators cc
+                JOIN campaigns cmp ON cmp.id = cc.campaign_id
                 WHERE cc.creator_id = cr.id
               ) as campaign_creators
             FROM creators cr
