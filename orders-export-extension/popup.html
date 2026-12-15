@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Affiliate Orders Auto-Exporter</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header class="hdr">
+      <div class="title">Affiliate Orders Auto-Exporter</div>
+      <div class="sub">Pilih tanggal manual di halaman Earnings, lalu klik Mulai.</div>
+    </header>
+
+    <section class="card">
+      <div class="row-between mb-6">
+        <span class="lbl">Tujuan Output</span>
+        <div class="radio-group">
+          <label><input type="radio" name="dest" value="vps" checked /> Auto-Upload VPS</label>
+          <label><input type="radio" name="dest" value="local" /> Download Laptop</label>
+        </div>
+      </div>
+      <div id="vpsConfigBox" style="display:flex;flex-direction:column;gap:5px;margin-bottom:6px;padding-top:6px;border-top:1px solid #e2e8f0;">
+        <input type="password" id="inputPicToken" placeholder="Token PIC (dari menu Unduh Ekstensi TNT)..." style="padding:5px 7px;border:1px solid #cbd5e1;border-radius:6px;font-size:11px;" />
+        <select id="selectBaseUrl" style="padding:4px 7px;border:1px solid #cbd5e1;border-radius:6px;font-size:11px;background:#fff;">
+          <option value="https://campaign.tntkreatif.com">Production (campaign.tntkreatif.com)</option>
+          <option value="http://localhost:3000">Local Dev (localhost:3000)</option>
+        </select>
+      </div>
+      <div class="row-between">
+        <span class="lbl">Format Export</span>
+        <div class="radio-group">
+          <label><input type="radio" name="fmt" value="CSV" checked /> CSV</label>
+          <label><input type="radio" name="fmt" value="Excel" /> Excel</label>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="lbl mb-6">Order Status (5)</div>
+      <div class="chk-grid" id="statusCheckboxes">
+        <label><input type="checkbox" value="Unpaid by customer" checked /> Unpaid by customer</label>
+        <label><input type="checkbox" value="Pending" checked /> Pending</label>
+        <label><input type="checkbox" value="Settled" checked /> Settled</label>
+        <label><input type="checkbox" value="Ineligible" checked /> Ineligible</label>
+        <label><input type="checkbox" value="Frozen" checked /> Frozen</label>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="lbl mb-6">Content Type (5)</div>
+      <div class="chk-grid" id="contentCheckboxes">
+        <label><input type="checkbox" value="Video" checked /> Video</label>
+        <label><input type="checkbox" value="Livestream" checked /> Livestream</label>
+        <label><input type="checkbox" value="Showcase" checked /> Showcase</label>
+        <label><input type="checkbox" value="Affiliate Product Page" checked /> Affiliate Product Page</label>
+        <label><input type="checkbox" value="External Traffic Program" checked /> External Traffic Program</label>
+      </div>
+    </section>
+
+    <div class="btn-row">
+      <button id="btnStart" class="btn btn-primary">▶ Mulai Export Semua</button>
+      <button id="btnStop" class="btn btn-danger hidden">⏹️ Stop</button>
+    </div>
+
+    <section class="card">
+      <div class="row-between mb-6">
+        <span class="lbl" id="statusText">Siap dijalankan</span>
+        <span class="badge" id="progressBadge">0 / 0</span>
+      </div>
+      <div class="prog-track"><div class="prog-fill" id="progFill"></div></div>
+      <div class="log-box" id="logBox"></div>
+    </section>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

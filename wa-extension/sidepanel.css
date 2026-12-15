@@ -1051,7 +1051,21 @@ textarea {
   transition: width 0.25s ease;
 }
 
-/* Mini Excel Table */
+.meta-toggle {
+  cursor: pointer;
+  border: 1px solid transparent;
+  font-weight: 700;
+}
+.meta-toggle.on {
+  background: #dcfce7;
+  color: #166534;
+  border-color: #86efac;
+}
+.meta-toggle.off {
+  background: #f1f5f9;
+  color: #64748b;
+  border-color: #cbd5e1;
+}
 .mini-excel-wrap {
   margin-top: 6px;
   max-height: 165px;

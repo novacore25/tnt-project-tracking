@@ -8,6 +8,7 @@ const STORAGE_KEYS = {
   VT_CART: 'tnt_wa_vt_cart',
   CAMPAIGNS: 'tnt_wa_campaigns',
   BLAST_TEMPLATES: 'tnt_wa_blast_templates',
+  INPAGE_ENABLED: 'tnt_wa_inpage_enabled',
 };
 
 const DEFAULT_BASE_URL = 'https://campaign.tntkreatif.com';
@@ -353,6 +354,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             [STORAGE_KEYS.BLAST_TEMPLATES]: Array.isArray(message.templates) ? message.templates : [],
           });
           sendResponse({ success: true });
+          return;
+        }
+
+        case 'GET_INPAGE_ENABLED': {
+          const res = await getStorage([STORAGE_KEYS.INPAGE_ENABLED]);
+          const enabled = res[STORAGE_KEYS.INPAGE_ENABLED] !== false;
+          sendResponse({ success: true, enabled });
+          return;
+        }
+
+        case 'SET_INPAGE_ENABLED': {
+          const enabled = message.enabled !== false;
+          await setStorage({ [STORAGE_KEYS.INPAGE_ENABLED]: enabled });
+          sendToWhatsAppTab({ type: 'SET_INPAGE_UI_ENABLED', enabled }).catch(() => {});
+          sendResponse({ success: true, enabled });
           return;
         }
 

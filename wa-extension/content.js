@@ -11,6 +11,7 @@
   let chatListFilterCampaignId = localStorage.getItem('tnt_wa_chatlist_filter_camp') || '';
   let chatListFocusMode = localStorage.getItem('tnt_wa_chatlist_focus') === '1';
   let campaignsInitRequested = false;
+  let inpageUiEnabled = true;
   const inpageContextCache = {};
   const inpagePendingPhones = new Set();
 
@@ -418,7 +419,19 @@
     });
   }
 
+  function clearAllInpageUi() {
+    document.getElementById('tnt-wa-inpage-bar')?.remove();
+    document.getElementById('tnt-wa-quickreply-bar')?.remove();
+    document.getElementById('tnt-chatlist-filter-bar')?.remove();
+    document.querySelectorAll('.tnt-chatlist-labels, .tnt-chatlist-username').forEach((el) => el.remove());
+    document.querySelectorAll('.tnt-row-dimmed').forEach((el) => el.classList.remove('tnt-row-dimmed'));
+  }
+
   function renderInpageBar(snap) {
+    if (!inpageUiEnabled) {
+      clearAllInpageUi();
+      return;
+    }
     const mainEl = document.querySelector('#main');
     if (!mainEl) return;
     ensureInpageStyles();
@@ -780,6 +793,7 @@
   }
 
   function decorateChatListBadges() {
+    if (!inpageUiEnabled) return;
     const paneSide = document.querySelector('#pane-side');
     if (!paneSide) return;
     ensureInpageStyles();
@@ -1517,8 +1531,13 @@
   });
 
   if (document.body) {
+    chrome.storage.local.get(['tnt_wa_inpage_enabled'], (res) => {
+      inpageUiEnabled = res?.tnt_wa_inpage_enabled !== false;
+      if (inpageUiEnabled) {
+        setTimeout(decorateChatListBadges, 1500);
+      }
+    });
     domObserver.observe(document.body, { childList: true, subtree: true });
-    setTimeout(decorateChatListBadges, 1500);
   }
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -1542,6 +1561,17 @@
         if (message.type === 'STOP_CHECK_QUEUE') {
           stopCheckFlag = true;
           sendResponse({ success: true });
+          return;
+        }
+        if (message.type === 'SET_INPAGE_UI_ENABLED') {
+          inpageUiEnabled = message.enabled !== false;
+          if (!inpageUiEnabled) {
+            clearAllInpageUi();
+          } else {
+            renderInpageBar(extractActiveChatSnapshot());
+            decorateChatListBadges();
+          }
+          sendResponse({ success: true, enabled: inpageUiEnabled });
           return;
         }
         if (message.type === 'UPDATE_INPAGE_CONTEXT') {

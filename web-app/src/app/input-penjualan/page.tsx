@@ -7,11 +7,12 @@ import { UploadCloud, CheckCircle2, AlertTriangle, FileSpreadsheet, Lock } from 
 import * as xlsx from 'xlsx';
 
 import OrganicImport from './OrganicImport';
+import OrdersIngestHistoryCard from './OrdersIngestHistoryCard';
 import { useAuth } from '@/providers/AuthProvider';
 import { LiveSyncModal } from '@/components/LiveSyncModal';
 
 export default function InputPenjualanPage() {
-  const [activeTab, setActiveTab] = useState<'organik_sales' | 'awareness_video' | 'awareness_live' | 'live'>('organik_sales');
+  const [activeTab, setActiveTab] = useState<'organik_sales' | 'awareness_video' | 'awareness_live' | 'live' | 'sync_history'>('organik_sales');
   const { profile } = useAuth();
   
   const isManager = profile?.role === 'manager' || profile?.role === 'executive';
@@ -62,6 +63,15 @@ export default function InputPenjualanPage() {
             <span className="absolute bottom-0 left-0 w-full h-0.5 bg-indigo-600 rounded-t-full" />
           )}
         </button>
+        <button
+          className={`pb-4 px-4 font-medium text-sm transition-colors relative ${activeTab === 'sync_history' ? 'text-indigo-600' : 'text-slate-500 hover:text-slate-700'}`}
+          onClick={() => setActiveTab('sync_history')}
+        >
+          Riwayat Auto-Sync
+          {activeTab === 'sync_history' && (
+            <span className="absolute bottom-0 left-0 w-full h-0.5 bg-indigo-600 rounded-t-full" />
+          )}
+        </button>
       </div>
 
       {activeTab === 'organik_sales' && (
@@ -80,6 +90,10 @@ export default function InputPenjualanPage() {
         <div className="py-8">
           <LiveSyncModal />
         </div>
+      )}
+
+      {activeTab === 'sync_history' && (
+        <OrdersIngestHistoryCard />
       )}
     </div>
   );

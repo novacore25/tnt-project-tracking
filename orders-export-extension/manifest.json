@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "TNT Affiliate Orders Auto-Exporter",
+  "version": "1.0.0",
+  "description": "Otomatis export & download semua kombinasi Order Status x Content Type di TikTok Partner Center Earnings (skip 0 orders).",
+  "permissions": [
+    "storage",
+    "tabs",
+    "downloads"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "host_permissions": [
+    "*://partner.tiktokshop.com/*",
+    "*://affiliate.tiktok.com/*",
+    "*://seller-id.tokopedia.com/*",
+    "*://seller-id.tiktok.com/*",
+    "https://campaign.tntkreatif.com/*",
+    "http://localhost:*/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "*://partner.tiktokshop.com/*",
+        "*://affiliate.tiktok.com/*",
+        "*://seller-id.tokopedia.com/*",
+        "*://seller-id.tiktok.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "TNT Affiliate Orders Auto-Exporter",
+    "default_popup": "popup.html"
+  }
+}

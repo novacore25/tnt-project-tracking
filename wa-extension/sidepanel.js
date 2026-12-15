@@ -55,6 +55,7 @@ const state = {
     { username: '', phone: '' },
     { username: '', phone: '' },
   ],
+  inpageUiEnabled: true,
 };
 
 const el = (id) => document.getElementById(id);
@@ -794,6 +795,12 @@ async function init() {
     state.blastTemplates = tplRes.templates;
   }
 
+  const inpageRes = await sendBg({ type: 'GET_INPAGE_ENABLED' });
+  if (inpageRes.success) {
+    state.inpageUiEnabled = inpageRes.enabled !== false;
+  }
+  renderInpageUiToggle();
+
   renderConnectionBanner();
   renderMiniExcelTable();
   renderQueue();
@@ -814,6 +821,22 @@ async function init() {
     renderActiveContext();
   }
 }
+
+function renderInpageUiToggle() {
+  const btn = el('btnToggleInpageUi');
+  if (!btn) return;
+  btn.textContent = state.inpageUiEnabled ? 'UI WA: ON' : 'UI WA: OFF';
+  btn.className = `meta-pill meta-toggle ${state.inpageUiEnabled ? 'on' : 'off'}`;
+}
+
+el('btnToggleInpageUi').addEventListener('click', async () => {
+  const next = !state.inpageUiEnabled;
+  const res = await sendBg({ type: 'SET_INPAGE_ENABLED', enabled: next });
+  if (res.success) {
+    state.inpageUiEnabled = next;
+    renderInpageUiToggle();
+  }
+});
 
 // Event Listeners
 el('btnToggleSettings').addEventListener('click', () => {
