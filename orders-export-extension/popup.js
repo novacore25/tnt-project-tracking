@@ -15,6 +15,29 @@ document.querySelectorAll('input[name="dest"]').forEach((r) => {
   r.addEventListener('change', syncDestUi);
 });
 
+async function checkVpsAuth() {
+  const statusEl = el('vpsAuthStatus');
+  if (!statusEl) return;
+  statusEl.textContent = 'Memeriksa sesi login TNT...';
+  statusEl.style.color = '#64748b';
+  const res = await chrome.runtime.sendMessage({
+    type: 'VERIFY_VPS_SESSION',
+    baseUrl: el('selectBaseUrl').value,
+    picToken: el('inputPicToken').value.trim(),
+  }).catch(() => ({ success: false }));
+
+  if (res?.success && res.user) {
+    statusEl.textContent = `🟢 Login otomatis: ${res.user.nama} (${res.user.email})`;
+    statusEl.style.color = '#15803d';
+  } else {
+    statusEl.textContent = '🟡 Belum terdeteksi sesi login — login ke TNT atau isi Token PIC';
+    statusEl.style.color = '#b45309';
+  }
+}
+
+el('inputPicToken').addEventListener('change', checkVpsAuth);
+el('selectBaseUrl').addEventListener('change', checkVpsAuth);
+
 chrome.storage.local.get([CFG_KEY], (res) => {
   const cfg = res[CFG_KEY] || {};
   if (cfg.picToken) el('inputPicToken').value = cfg.picToken;
@@ -24,6 +47,7 @@ chrome.storage.local.get([CFG_KEY], (res) => {
     if (r) r.checked = true;
   }
   syncDestUi();
+  checkVpsAuth();
 });
 
 function renderState(st) {

@@ -1,4 +1,20 @@
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg.type === 'VERIFY_VPS_SESSION') {
+    const baseUrl = String(msg.baseUrl || 'https://campaign.tntkreatif.com').replace(/\/+$/, '');
+    const picToken = String(msg.picToken || '').trim();
+    const headers = {};
+    if (picToken) headers['Authorization'] = `Bearer ${picToken}`;
+    fetch(`${baseUrl}/api/wa-extension/me`, {
+      method: 'GET',
+      headers,
+      credentials: picToken ? 'omit' : 'include',
+    })
+      .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
+      .then(({ ok, d }) => sendResponse(ok && d?.success ? { success: true, user: d.user } : { success: false, error: d?.error }))
+      .catch(() => sendResponse({ success: false }));
+    return true;
+  }
+
   if (msg.type === 'WAIT_FOR_DOWNLOAD_DONE') {
     const timeoutMs = Number(msg.timeoutMs || 45000);
     let targetDownloadId = null;
