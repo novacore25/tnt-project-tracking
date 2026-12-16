@@ -10,6 +10,7 @@ const STORAGE_KEYS = {
   BLAST_TEMPLATES: 'tnt_wa_blast_templates',
   INPAGE_ENABLED: 'tnt_wa_inpage_enabled',
   ACTIVE_PAIRING_CODE: 'tnt_wa_active_pairing_code',
+  SKIP_SESSION_AUTH: 'tnt_wa_skip_session_auth',
 };
 
 const DEFAULT_BASE_URL = 'https://campaign.tntkreatif.com';
@@ -37,17 +38,24 @@ async function getConfig() {
     STORAGE_KEYS.PIC_TOKEN,
     STORAGE_KEYS.CACHED_USER,
     STORAGE_KEYS.WA_ACCOUNT_LABEL,
+    STORAGE_KEYS.SKIP_SESSION_AUTH,
   ]);
   return {
     baseUrl: (res[STORAGE_KEYS.BASE_URL] || DEFAULT_BASE_URL).replace(/\/+$/, ''),
     picToken: (res[STORAGE_KEYS.PIC_TOKEN] || '').trim(),
     cachedUser: res[STORAGE_KEYS.CACHED_USER] || null,
     waAccountLabel: (res[STORAGE_KEYS.WA_ACCOUNT_LABEL] || '').trim(),
+    skipSessionAuth: Boolean(res[STORAGE_KEYS.SKIP_SESSION_AUTH]),
   };
 }
 
 async function apiFetch(path, options = {}) {
-  const { baseUrl, picToken } = await getConfig();
+  const { baseUrl, picToken, skipSessionAuth } = await getConfig();
+  if (!picToken && skipSessionAuth) {
+    const err = new Error('Akun diputus. Silakan Login Google atau Salin Link Login.');
+    err.status = 401;
+    throw err;
+  }
   const headers = {
     'Content-Type': 'application/json',
     ...(options.headers || {}),
@@ -111,6 +119,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }
           if (typeof message.picToken === 'string') {
             patch[STORAGE_KEYS.PIC_TOKEN] = message.picToken.trim();
+            if (message.picToken.trim()) {
+              patch[STORAGE_KEYS.SKIP_SESSION_AUTH] = false;
+            }
           }
           if (typeof message.waAccountLabel === 'string') {
             patch[STORAGE_KEYS.WA_ACCOUNT_LABEL] = message.waAccountLabel.trim();
@@ -135,6 +146,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         case 'OPEN_TNT_LOGIN': {
+          await setStorage({ [STORAGE_KEYS.SKIP_SESSION_AUTH]: false });
           const { baseUrl } = await getConfig();
           const loginUrl = `${baseUrl}/login`;
           const existing = await chrome.tabs.query({ url: [`${baseUrl}/*`] });
@@ -186,6 +198,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             [STORAGE_KEYS.CACHED_USER]: null,
             [STORAGE_KEYS.CAMPAIGNS]: [],
             [STORAGE_KEYS.ACTIVE_PAIRING_CODE]: '',
+            [STORAGE_KEYS.SKIP_SESSION_AUTH]: true,
           });
           sendToWhatsAppTab({
             type: 'REFRESH_INPAGE_CONTEXT',
@@ -596,6 +609,7 @@ async function checkPairingOnce(baseUrl, code) {
       await setStorage({
         [STORAGE_KEYS.PIC_TOKEN]: st.token,
         [STORAGE_KEYS.ACTIVE_PAIRING_CODE]: '',
+        [STORAGE_KEYS.SKIP_SESSION_AUTH]: false,
       });
       const meData = await apiFetch('/api/wa-extension/me', { method: 'GET' });
       await setStorage({

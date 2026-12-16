@@ -885,7 +885,7 @@ function startSidepanelPairingWatch(code) {
   stopSidepanelPairingWatch();
   const startedAt = Date.now();
   sidepanelPairingTimer = setInterval(async () => {
-    if (state.connectedUser || Date.now() - startedAt > 10 * 60 * 1000) {
+    if (Date.now() - startedAt > 10 * 60 * 1000) {
       stopSidepanelPairingWatch();
       return;
     }
@@ -894,9 +894,9 @@ function startSidepanelPairingWatch(code) {
       applyAuthSuccess(res.data, res.picToken);
     } else if (res?.status === 'expired') {
       stopSidepanelPairingWatch();
-    } else if (res?.status === 'consumed' && !state.connectedUser) {
+    } else if (res?.status === 'consumed') {
       await verifyConnection();
-      if (state.connectedUser) stopSidepanelPairingWatch();
+      stopSidepanelPairingWatch();
     }
   }, 2000);
 }
@@ -1921,7 +1921,7 @@ chrome.runtime.onMessage.addListener((msg) => {
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== 'local') return;
-  if (changes.tnt_wa_pic_token?.newValue && !state.connectedUser) {
+  if (changes.tnt_wa_pic_token?.newValue && changes.tnt_wa_pic_token.newValue !== state.config.picToken) {
     state.config.picToken = changes.tnt_wa_pic_token.newValue;
     const inp = el('inputPicToken');
     if (inp) inp.value = state.config.picToken;
