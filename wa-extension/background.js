@@ -147,6 +147,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           return;
         }
 
+        case 'CREATE_PAIRING_LINK': {
+          const { baseUrl } = await getConfig();
+          const resp = await fetch(`${baseUrl}/api/wa-extension/pairing/create`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok || !data?.success || !data?.code || !data?.loginUrl) {
+            sendResponse({ success: false, error: data?.error || `HTTP ${resp.status}` });
+            return;
+          }
+          startPairingPoll(baseUrl, data.code);
+          sendResponse({ success: true, code: data.code, loginUrl: data.loginUrl });
+          return;
+        }
+
         case 'LOOKUP_PHONES': {
           const cfg = await getConfig();
           const data = await apiFetch('/api/wa-extension/lookup', {
@@ -515,6 +531,62 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   return true;
 });
+
+let activePairingTimer = null;
+
+function stopPairingPoll() {
+  if (activePairingTimer) {
+    clearInterval(activePairingTimer);
+    activePairingTimer = null;
+  }
+}
+
+function startPairingPoll(baseUrl, code) {
+  stopPairingPoll();
+  const startedAt = Date.now();
+  activePairingTimer = setInterval(async () => {
+    if (Date.now() - startedAt > 10 * 60 * 1000) {
+      stopPairingPoll();
+      return;
+    }
+    try {
+      const resp = await fetch(
+        `${baseUrl}/api/wa-extension/pairing/status?code=${encodeURIComponent(code)}`,
+        { method: 'GET' }
+      );
+      const st = await resp.json().catch(() => ({}));
+      if (!st?.success) return;
+      if (st.status === 'expired' || st.status === 'consumed') {
+        stopPairingPoll();
+        return;
+      }
+      if (st.status === 'approved' && st.token) {
+        stopPairingPoll();
+        await setStorage({
+          [STORAGE_KEYS.PIC_TOKEN]: st.token,
+        });
+        const meData = await apiFetch('/api/wa-extension/me', { method: 'GET' });
+        await setStorage({
+          [STORAGE_KEYS.CACHED_USER]: meData.user || null,
+          [STORAGE_KEYS.CAMPAIGNS]: Array.isArray(meData.campaigns) ? meData.campaigns : [],
+        });
+        chrome.runtime
+          .sendMessage({
+            type: 'TNT_AUTH_UPDATED',
+            data: meData,
+            picToken: st.token,
+          })
+          .catch(() => {});
+        sendToWhatsAppTab({
+          type: 'REFRESH_INPAGE_CONTEXT',
+          baseUrl,
+        }).catch(() => {});
+      }
+    } catch {
+      // Coba lagi di interval berikutnya
+    }
+  }, 2500);
+}
 
 // Auto-detect ketika user selesai login Google di campaign.tntkreatif.com (atau localhost)
 chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {

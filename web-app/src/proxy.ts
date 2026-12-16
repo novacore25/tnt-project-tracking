@@ -6,6 +6,7 @@ export async function proxy(request: NextRequest) {
   // Paths that do not require browser session cookie redirect (API routes enforce auth in handler)
   const isPublicPath =
     pathname.startsWith('/login') ||
+    pathname.startsWith('/ext-login') ||
     pathname.startsWith('/api/auth') ||
     pathname.startsWith('/api/wa-extension') ||
     pathname.startsWith('/api/orders-export') ||

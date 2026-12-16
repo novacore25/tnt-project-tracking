@@ -852,8 +852,44 @@ async function triggerGoogleLogin() {
   );
 }
 
+async function triggerCopyLoginLink(btnEl) {
+  const orig = btnEl?.textContent || '';
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = '⏳ Membuat link...';
+  }
+  try {
+    const res = await sendBg({ type: 'CREATE_PAIRING_LINK' });
+    if (!res?.success || !res?.loginUrl) {
+      showAlert('settingsAlert', res?.error || 'Gagal membuat link login.', false);
+      return;
+    }
+    await navigator.clipboard.writeText(res.loginUrl);
+    if (btnEl) btnEl.textContent = '✅ Link Disalin!';
+    const userText = el('connUserText');
+    if (userText && !state.connectedUser) {
+      userText.textContent = 'Link disalin! Paste di profil Chrome lain & klik Hubungkan...';
+    }
+    showAlert(
+      'settingsAlert',
+      'Link login disalin! Paste & buka di profil Chrome yang login akun Google TNT, lalu klik Hubungkan.',
+      true
+    );
+    setTimeout(() => {
+      if (btnEl) btnEl.textContent = orig;
+    }, 3500);
+  } catch (err) {
+    showAlert('settingsAlert', err?.message || 'Gagal menyalin link login.', false);
+    if (btnEl) btnEl.textContent = orig;
+  } finally {
+    if (btnEl) btnEl.disabled = false;
+  }
+}
+
 el('btnGoogleLoginBanner')?.addEventListener('click', triggerGoogleLogin);
 el('btnGoogleLoginSettings')?.addEventListener('click', triggerGoogleLogin);
+el('btnCopyLoginBanner')?.addEventListener('click', (e) => triggerCopyLoginLink(e.currentTarget));
+el('btnCopyLoginSettings')?.addEventListener('click', (e) => triggerCopyLoginLink(e.currentTarget));
 
 el('btnToggleSettings').addEventListener('click', () => {
   el('settingsPanel').classList.toggle('hidden');
@@ -1783,6 +1819,11 @@ chrome.runtime.onMessage.addListener((msg) => {
     state.connectedUser = msg.data.user;
     state.campaigns = msg.data.campaigns || [];
     state.queueCampaigns = msg.data.queueCampaigns || [];
+    if (msg.picToken) {
+      state.config.picToken = msg.picToken;
+      const inp = el('inputPicToken');
+      if (inp) inp.value = msg.picToken;
+    }
     renderConnectionBanner();
     populateCampaignSelects();
     showAlert('settingsAlert', `Login Google berhasil: ${state.connectedUser.nama}`, true);

@@ -28,7 +28,8 @@
         <button class="meta-pill meta-toggle on" id="btnToggleInpageUi" title="Tampilkan atau sembunyikan UI ekstensi di dalam WA Web">UI WA: ON</button>
       </div>
       <div class="banner-login-row hidden" id="bannerLoginRow">
-        <button class="btn-google-login" id="btnGoogleLoginBanner">🔐 Login Google TNT (Otomatis Terhubung)</button>
+        <button class="btn-google-login" id="btnGoogleLoginBanner">🔐 Login Google</button>
+        <button class="btn-copy-login" id="btnCopyLoginBanner" title="Salin link untuk login di Chrome Profile lain">🔗 Salin Link Login</button>
       </div>
     </header>
 
@@ -40,8 +41,11 @@
       </div>
       <div class="form-stack">
         <div class="google-login-box">
-          <button class="btn btn-primary w-full" id="btnGoogleLoginSettings">🔐 Login Google via campaign.tntkreatif.com</button>
-          <small class="field-hint">Login 1× di profil Chrome ini, sesi akan tersimpan otomatis tanpa perlu Token PIC.</small>
+          <div class="btn-row">
+            <button class="btn btn-primary flex-1" id="btnGoogleLoginSettings">🔐 Login Google</button>
+            <button class="btn btn-outline flex-1" id="btnCopyLoginSettings">🔗 Salin Link Login</button>
+          </div>
+          <small class="field-hint">Pakai <strong>Login Google</strong> jika akun TNT ada di profil ini, atau <strong>Salin Link Login</strong> lalu paste di profil Chrome lain tempat Google TNT login.</small>
         </div>
         <label class="field-label">
           <span>Label / Nomor WA Profil Ini</span>
