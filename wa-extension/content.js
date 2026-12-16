@@ -1574,6 +1574,19 @@
           sendResponse({ success: true, enabled: inpageUiEnabled });
           return;
         }
+        if (message.type === 'REFRESH_INPAGE_CONTEXT') {
+          if (message.baseUrl) inpageBaseUrl = message.baseUrl;
+          inpageContextCache = {};
+          const snap = extractActiveChatSnapshot();
+          if (snap?.detectedPhone) {
+            fetchInpageContext(snap.detectedPhone, true).then(() => renderInpageBar(snap));
+          } else {
+            renderInpageBar(snap);
+          }
+          decorateChatListBadges();
+          sendResponse({ success: true });
+          return;
+        }
         if (message.type === 'UPDATE_INPAGE_CONTEXT') {
           if (message.baseUrl) inpageBaseUrl = message.baseUrl;
           if (message.context?.phone_normalized) {

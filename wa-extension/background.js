@@ -125,7 +125,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             [STORAGE_KEYS.CACHED_USER]: data.user || null,
             [STORAGE_KEYS.CAMPAIGNS]: Array.isArray(data.campaigns) ? data.campaigns : [],
           });
+          sendToWhatsAppTab({
+            type: 'REFRESH_INPAGE_CONTEXT',
+            baseUrl: (await getConfig()).baseUrl,
+          }).catch(() => {});
           sendResponse(data);
+          return;
+        }
+
+        case 'OPEN_TNT_LOGIN': {
+          const { baseUrl } = await getConfig();
+          const loginUrl = `${baseUrl}/login`;
+          const existing = await chrome.tabs.query({ url: [`${baseUrl}/*`] });
+          const targetTab = existing.find((t) => t.id);
+          if (targetTab && targetTab.id) {
+            await chrome.tabs.update(targetTab.id, { active: true, url: loginUrl });
+          } else {
+            await chrome.tabs.create({ url: loginUrl, active: true });
+          }
+          sendResponse({ success: true, url: loginUrl });
           return;
         }
 
@@ -412,7 +430,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 // Content script belum siap setelah reload, coba lagi
               }
             }
-            sendResponse(sendRes || { success: false, error: 'Timeout menunggu WA Web terbuka.' });
+            if (sendRes && typeof sendRes === 'object') {
+              sendRes.openMethod = 'url_navigate';
+            }
+            sendResponse(
+              sendRes || {
+                success: false,
+                error: 'Timeout 20 detik menunggu WA Web selesai memuat chat (pastikan WA Web sudah login & nomor terdaftar).',
+                openMethod: 'url_navigate',
+              }
+            );
             return;
           }
 
@@ -421,6 +448,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             text: message.text || '',
             autoSend: message.autoSend !== false,
           });
+          if (sendRes && typeof sendRes === 'object') {
+            sendRes.openMethod = openRes.method || 'inpage';
+          }
           sendResponse(sendRes);
           return;
         }
@@ -484,4 +514,43 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   })();
 
   return true;
+});
+
+// Auto-detect ketika user selesai login Google di campaign.tntkreatif.com (atau localhost)
+chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+  if (changeInfo.status !== 'complete' || !tab?.url) return;
+  const url = tab.url;
+  if (
+    !url.startsWith('https://campaign.tntkreatif.com') &&
+    !url.startsWith('http://localhost:')
+  ) {
+    return;
+  }
+  if (url.includes('/login')) return;
+
+  (async () => {
+    try {
+      const cfg = await getConfig();
+      if (!url.startsWith(cfg.baseUrl)) return;
+      const data = await apiFetch('/api/wa-extension/me', { method: 'GET' });
+      if (data?.success && data?.user) {
+        await setStorage({
+          [STORAGE_KEYS.CACHED_USER]: data.user,
+          [STORAGE_KEYS.CAMPAIGNS]: Array.isArray(data.campaigns) ? data.campaigns : [],
+        });
+        chrome.runtime
+          .sendMessage({
+            type: 'TNT_AUTH_UPDATED',
+            data,
+          })
+          .catch(() => {});
+        sendToWhatsAppTab({
+          type: 'REFRESH_INPAGE_CONTEXT',
+          baseUrl: cfg.baseUrl,
+        }).catch(() => {});
+      }
+    } catch {
+      // Abaikan jika belum terautentikasi
+    }
+  })();
 });

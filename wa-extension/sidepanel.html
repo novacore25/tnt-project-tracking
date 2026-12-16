@@ -27,6 +27,9 @@
         <span class="meta-pill meta-wa" id="connWaBadge">WA: Belum Diisi</span>
         <button class="meta-pill meta-toggle on" id="btnToggleInpageUi" title="Tampilkan atau sembunyikan UI ekstensi di dalam WA Web">UI WA: ON</button>
       </div>
+      <div class="banner-login-row hidden" id="bannerLoginRow">
+        <button class="btn-google-login" id="btnGoogleLoginBanner">🔐 Login Google TNT (Otomatis Terhubung)</button>
+      </div>
     </header>
 
     <!-- Settings Drawer (Collapsible) -->
@@ -36,15 +39,19 @@
         <button class="text-btn" id="btnCloseSettings">Tutup</button>
       </div>
       <div class="form-stack">
+        <div class="google-login-box">
+          <button class="btn btn-primary w-full" id="btnGoogleLoginSettings">🔐 Login Google via campaign.tntkreatif.com</button>
+          <small class="field-hint">Login 1× di profil Chrome ini, sesi akan tersimpan otomatis tanpa perlu Token PIC.</small>
+        </div>
         <label class="field-label">
           <span>Label / Nomor WA Profil Ini</span>
           <input type="text" id="inputWaAccount" placeholder="Contoh: WA Kantor 1 (0812xxx)" />
           <small class="field-hint">Tercatat pada setiap tag &amp; histori chat yang Anda sinkronkan.</small>
         </label>
         <label class="field-label">
-          <span>Token PIC (dari Menu Unduh Ekstensi Web TNT)</span>
+          <span>Token PIC (Opsional — jika profil dipakai bersama)</span>
           <input type="password" id="inputPicToken" placeholder="tnt_wa_xxxxxxxxxxxxxxxx..." />
-          <small class="field-hint">Disimpan di Chrome Profile ini saja. Kosongkan jika sudah login TNT di browser yang sama.</small>
+          <small class="field-hint">Kosongkan jika sudah Login Google TNT di profil Chrome ini.</small>
         </label>
         <label class="field-label">
           <span>Server TNT</span>
@@ -409,6 +416,19 @@
           </div>
 
           <div class="alert hidden" id="blastAlert"></div>
+
+          <div class="blast-log-wrap" id="blastLogWrap">
+            <div class="blast-log-head">
+              <span>Log Aktivitas Blast</span>
+              <div class="blast-log-actions">
+                <button class="text-btn" id="btnCopyBlastLog" type="button">Salin</button>
+                <button class="text-btn" id="btnClearBlastLog" type="button">Bersihkan</button>
+              </div>
+            </div>
+            <div class="blast-log-box" id="blastLogBox">
+              <div class="blast-log-line info">Siap menjalankan blast.</div>
+            </div>
+          </div>
 
           <div class="queue-list" id="blastQueueList"></div>
         </div>

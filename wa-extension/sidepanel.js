@@ -155,6 +155,7 @@ function renderConnectionBanner() {
   const userText = el('connUserText');
   const targetBadge = el('connTargetBadge');
   const waBadge = el('connWaBadge');
+  const loginRow = el('bannerLoginRow');
 
   const user = state.connectedUser || state.config.cachedUser;
   const hostLabel = state.config.baseUrl.replace(/^https?:\/\//, '');
@@ -166,12 +167,15 @@ function renderConnectionBanner() {
   if (state.connectedUser) {
     dot.className = 'status-dot connected';
     userText.textContent = `Login: ${state.connectedUser.nama} (${state.connectedUser.email})`;
+    if (loginRow) loginRow.classList.add('hidden');
   } else if (user) {
     dot.className = 'status-dot';
     userText.textContent = `Cache: ${user.nama} (${user.email}) — Verifikasi...`;
+    if (loginRow) loginRow.classList.remove('hidden');
   } else {
     dot.className = 'status-dot error';
-    userText.textContent = 'Belum terhubung — isi Token PIC di ⚙️ Pengaturan';
+    userText.textContent = 'Belum terhubung — Login Google TNT atau isi Token PIC di ⚙️';
+    if (loginRow) loginRow.classList.remove('hidden');
   }
 }
 
@@ -839,6 +843,18 @@ el('btnToggleInpageUi').addEventListener('click', async () => {
 });
 
 // Event Listeners
+async function triggerGoogleLogin() {
+  await sendBg({ type: 'OPEN_TNT_LOGIN' });
+  showAlert(
+    'settingsAlert',
+    'Tab login campaign.tntkreatif.com dibuka. Setelah login Google selesai, ekstensi akan otomatis terhubung.',
+    true
+  );
+}
+
+el('btnGoogleLoginBanner')?.addEventListener('click', triggerGoogleLogin);
+el('btnGoogleLoginSettings')?.addEventListener('click', triggerGoogleLogin);
+
 el('btnToggleSettings').addEventListener('click', () => {
   el('settingsPanel').classList.toggle('hidden');
 });
@@ -1513,21 +1529,57 @@ el('btnPauseBlast').addEventListener('click', () => {
   el('btnPauseBlast').textContent = state.blastPaused ? '▶ Lanjut' : '⏸️ Pause';
 });
 
+function formatNowTime() {
+  const d = new Date();
+  return [d.getHours(), d.getMinutes(), d.getSeconds()]
+    .map((n) => String(n).padStart(2, '0'))
+    .join(':');
+}
+
+function appendBlastLog(text, level = 'info') {
+  const box = el('blastLogBox');
+  if (!box) return;
+  const line = document.createElement('div');
+  line.className = `blast-log-line ${level}`;
+  line.textContent = `[${formatNowTime()}] ${text}`;
+  box.appendChild(line);
+  box.scrollTop = box.scrollHeight;
+}
+
+el('btnClearBlastLog')?.addEventListener('click', () => {
+  const box = el('blastLogBox');
+  if (box) box.innerHTML = '<div class="blast-log-line info">Log dibersihkan.</div>';
+});
+
+el('btnCopyBlastLog')?.addEventListener('click', () => {
+  const box = el('blastLogBox');
+  if (!box) return;
+  const txt = Array.from(box.querySelectorAll('.blast-log-line'))
+    .map((n) => n.textContent)
+    .join('\n');
+  navigator.clipboard?.writeText(txt).then(() => {
+    showAlert('blastAlert', 'Log blast disalin ke clipboard.', true);
+  }).catch(() => {});
+});
+
 el('btnStopBlast').addEventListener('click', () => {
   state.blastStopRequested = true;
   state.blastPaused = false;
+  appendBlastLog('Permintaan STOP diterima. Menghentikan blast...', 'warn');
 });
 
 el('btnStartBlast').addEventListener('click', async () => {
   const activeTpls = state.blastTemplates.filter((t) => t.active && t.text.trim());
   if (activeTpls.length === 0) {
     showAlert('blastAlert', 'Aktifkan dan isi minimal 1 template pesan.', false);
+    appendBlastLog('Gagal mulai: belum ada template aktif yang terisi.', 'err');
     return;
   }
 
   const targets = state.queue.filter((q) => state.blastStatusByPhone[q.phone]?.status !== 'sent');
   if (targets.length === 0) {
     showAlert('blastAlert', 'Tidak ada nomor pending di antrean (atau klik Reset Status).', false);
+    appendBlastLog('Gagal mulai: antrean kosong atau semua nomor sudah berstatus terkirim.', 'err');
     return;
   }
 
@@ -1546,9 +1598,22 @@ el('btnStartBlast').addEventListener('click', async () => {
   setBlastRunningUi(true);
   el('blastProgressWrap').classList.remove('hidden');
 
+  appendBlastLog(
+    `Mulai blast: ${targets.length} nomor | Mode: ${autoSend ? 'Auto-Send' : 'Draft'} | Jeda: ${delayMin}-${delayMax}d | Batch: ${batchSize} (jeda ${batchDelay}d)`,
+    'info'
+  );
+  if (autoTagCampId > 0 && !state.connectedUser) {
+    appendBlastLog(
+      'Peringatan: Auto-Tag dipilih tetapi TNT DB belum terhubung (Login Google / Token PIC). Pesan tetap dikirim, namun auto-tag ke DB akan gagal sampai terhubung.',
+      'warn'
+    );
+  }
+
   const totalBatches = Math.ceil(targets.length / batchSize);
   let sentInBatch = 0;
   let processed = 0;
+  let okCount = 0;
+  let failCount = 0;
 
   for (let i = 0; i < targets.length; i++) {
     if (state.blastStopRequested) break;
@@ -1561,6 +1626,10 @@ el('btnStartBlast').addEventListener('click', async () => {
 
     const item = targets[i];
     const currentBatch = Math.floor(i / batchSize) + 1;
+    const ctx = state.contextsByPhone[item.phone];
+    const uname = ctx?.creator?.username || ctx?.staging?.username || item.labelName || '';
+    const who = uname ? `${item.phone} (@${uname})` : item.phone;
+
     state.blastStatusByPhone[item.phone] = { status: 'sending', note: 'Membuka chat...' };
     renderBlastQueueList();
 
@@ -1580,12 +1649,18 @@ el('btnStartBlast').addEventListener('click', async () => {
     el('blastProgressFill').style.width = `${Math.round((processed / targets.length) * 100)}%`;
 
     if (res?.success) {
+      okCount++;
+      const methodNote = res.openMethod ? ` [${res.openMethod}]` : '';
       state.blastStatusByPhone[item.phone] = {
         status: 'sent',
-        note: autoSend ? `Terkirim (${chosenTpl.id})` : 'Draft terisi',
+        note: autoSend ? `Terkirim (${chosenTpl.id})${methodNote}` : `Draft terisi${methodNote}`,
       };
+      appendBlastLog(
+        `✅ ${who} — ${autoSend ? 'Terkirim' : 'Draft terisi'} (tpl ${chosenTpl.id}${methodNote})`,
+        'ok'
+      );
       if (autoSend && autoTagCampId > 0) {
-        sendBg({
+        const tagRes = await sendBg({
           type: 'SAVE_WA_TAG',
           phone: item.phone,
           campaignId: autoTagCampId,
@@ -1593,13 +1668,23 @@ el('btnStartBlast').addEventListener('click', async () => {
           waAccount: state.config.waAccountLabel || 'WA Web',
           lastChatDirection: 'out',
           lastChatAt: new Date().toISOString(),
-        }).catch(() => {});
+        }).catch((err) => ({ success: false, error: err?.message || 'Error network' }));
+        if (!tagRes?.success) {
+          appendBlastLog(
+            `⚠️ Auto-tag gagal untuk ${who}: ${tagRes?.error || 'Belum login TNT DB / koneksi gagal'}`,
+            'warn'
+          );
+        }
       }
     } else {
+      failCount++;
+      const errDetail = res?.error || 'Gagal kirim (penyebab tidak diketahui dari WA Web)';
+      const methodTag = res?.openMethod ? ` [via ${res.openMethod}]` : '';
       state.blastStatusByPhone[item.phone] = {
         status: 'error',
-        note: res?.error || 'Gagal kirim',
+        note: errDetail,
       };
+      appendBlastLog(`❌ ${who} — GAGAL${methodTag}: ${errDetail}`, 'err');
     }
     renderBlastQueueList();
 
@@ -1609,6 +1694,7 @@ el('btnStartBlast').addEventListener('click', async () => {
 
     if (sentInBatch >= batchSize && batchDelay > 0) {
       sentInBatch = 0;
+      appendBlastLog(`⏸️ Jeda antar batch ${currentBatch}/${totalBatches} selama ${batchDelay} detik...`, 'info');
       const ok = await sleepWithBlastControls(
         batchDelay,
         `Jeda Batch ${currentBatch}/${totalBatches}`
@@ -1630,8 +1716,12 @@ el('btnStartBlast').addEventListener('click', async () => {
   state.blastStopRequested = false;
   setBlastRunningUi(false);
   el('blastProgressText').textContent = stopped
-    ? `⏹️ Blast dihentikan (${processed}/${targets.length} diproses).`
-    : `✅ Selesai! ${processed}/${targets.length} nomor diproses.`;
+    ? `⏹️ Blast dihentikan (${processed}/${targets.length} diproses: ${okCount} berhasil, ${failCount} gagal).`
+    : `✅ Selesai! ${processed}/${targets.length} diproses (${okCount} berhasil, ${failCount} gagal).`;
+  appendBlastLog(
+    `${stopped ? '⏹️ Blast dihentikan' : '🎉 Blast selesai'}: ${okCount} berhasil, ${failCount} gagal dari ${targets.length} target.`,
+    failCount > 0 ? 'warn' : 'ok'
+  );
 });
 
 el('btnClearQueue').addEventListener('click', () => {
@@ -1689,6 +1779,19 @@ el('btnSaveAndNext').addEventListener('click', () => handleSaveTag(true));
 
 // Listen event real-time dari content.js (via background.js)
 chrome.runtime.onMessage.addListener((msg) => {
+  if (msg.type === 'TNT_AUTH_UPDATED' && msg.data?.user) {
+    state.connectedUser = msg.data.user;
+    state.campaigns = msg.data.campaigns || [];
+    state.queueCampaigns = msg.data.queueCampaigns || [];
+    renderConnectionBanner();
+    populateCampaignSelects();
+    showAlert('settingsAlert', `Login Google berhasil: ${state.connectedUser.nama}`, true);
+    if (state.activePhone) {
+      refreshPhonesLookup([state.activePhone]).then(() => renderActiveContext());
+    }
+    return;
+  }
+
   if (msg.type === 'WA_CHAT_UPDATED' && msg.snapshot) {
     state.activeChatSnapshot = msg.snapshot;
     state.activeHeaderTitle = msg.snapshot.headerTitle;
