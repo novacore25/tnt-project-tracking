@@ -488,8 +488,11 @@
       const usernameEl = document.querySelector(CREATOR_DETAIL_SELECTORS.username);
       const metricCards = document.querySelectorAll(CREATOR_DETAIL_SELECTORS.metricCard);
       const uText = usernameEl?.textContent?.trim();
+      const hasLoadedMetricNumber = Array.from(
+        document.querySelectorAll(CREATOR_DETAIL_SELECTORS.metricValue)
+      ).some((el) => /\d/.test(el.textContent || ''));
 
-      if (uText && metricCards.length >= 8) {
+      if (uText && metricCards.length >= 8 && (hasLoadedMetricNumber || waitedMs >= 6000)) {
         break;
       }
 
@@ -1703,15 +1706,32 @@
         return;
       }
 
+      const primaryClickEl =
+        (cardEl.matches && cardEl.matches('tr')
+          ? cardEl.querySelector('td:nth-child(2)') || cardEl
+          : null) || clickTarget;
+
       safeSendMessage({
         action: 'CARD_CLICKED_WAITING_DETAIL',
         username: cleanUsername,
       });
-      debugLog('LIST_CARD_CLICK', `@${cleanUsername} target=${clickTarget.tagName}.${(clickTarget.className || '').toString().slice(0, 30)}`);
+      debugLog('LIST_CARD_CLICK', `@${cleanUsername} target=${primaryClickEl.tagName}.${(primaryClickEl.className || '').toString().slice(0, 30)}`);
 
-      simulateHumanClick(clickTarget);
+      simulateHumanClick(primaryClickEl);
 
-      // Watchdog: jika dalam 25 detik tidak ada sinyal balik (dan tidak sedang pause captcha), lanjut pindai
+      // Jika dalam 3.2 detik tab detail belum terbuka, coba klik ulang 1x pada baris kartu
+      setTimeout(async () => {
+        if (!isExtensionContextValid() || !waitingForDetailTab || !isListLoopActive) return;
+        const st = await new Promise((resolve) => {
+          safeSendMessage({ action: 'GET_FULL_STATUS' }, (res) => resolve(res || {}));
+        });
+        if (st?.state?.isRunning && !st?.state?.isPausedCaptcha && !st?.state?.activeDetailTabId && waitingForDetailTab) {
+          debugLog('LIST_CARD_RETRY_CLICK', `@${cleanUsername} retry click on ${cardEl.tagName}`);
+          simulateHumanClick(clickTarget || cardEl);
+        }
+      }, 3200);
+
+      // Watchdog: jika dalam 12 detik tidak ada sinyal balik (dan tidak sedang pause captcha), lanjut pindai
       if (detailWatchdogTimer) clearTimeout(detailWatchdogTimer);
       detailWatchdogTimer = setTimeout(async () => {
         if (!isExtensionContextValid()) return;
@@ -1722,7 +1742,7 @@
           waitingForDetailTab = false;
           scanAndProcessNextCreatorCard();
         }
-      }, 25000);
+      }, 12000);
 
       return;
     }
