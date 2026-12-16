@@ -39,6 +39,7 @@ async function getConfig() {
     STORAGE_KEYS.CACHED_USER,
     STORAGE_KEYS.WA_ACCOUNT_LABEL,
     STORAGE_KEYS.SKIP_SESSION_AUTH,
+    STORAGE_KEYS.ACTIVE_PAIRING_CODE,
   ]);
   return {
     baseUrl: (res[STORAGE_KEYS.BASE_URL] || DEFAULT_BASE_URL).replace(/\/+$/, ''),
@@ -46,6 +47,7 @@ async function getConfig() {
     cachedUser: res[STORAGE_KEYS.CACHED_USER] || null,
     waAccountLabel: (res[STORAGE_KEYS.WA_ACCOUNT_LABEL] || '').trim(),
     skipSessionAuth: Boolean(res[STORAGE_KEYS.SKIP_SESSION_AUTH]),
+    activePairingCode: (res[STORAGE_KEYS.ACTIVE_PAIRING_CODE] || '').trim(),
   };
 }
 
@@ -608,14 +610,19 @@ async function checkPairingOnce(baseUrl, code) {
       stopPairingPoll();
       await setStorage({
         [STORAGE_KEYS.PIC_TOKEN]: st.token,
-        [STORAGE_KEYS.ACTIVE_PAIRING_CODE]: '',
         [STORAGE_KEYS.SKIP_SESSION_AUTH]: false,
       });
       const meData = await apiFetch('/api/wa-extension/me', { method: 'GET' });
       await setStorage({
+        [STORAGE_KEYS.ACTIVE_PAIRING_CODE]: '',
         [STORAGE_KEYS.CACHED_USER]: meData.user || null,
         [STORAGE_KEYS.CAMPAIGNS]: Array.isArray(meData.campaigns) ? meData.campaigns : [],
       });
+      fetch(`${baseUrl}/api/wa-extension/pairing/status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      }).catch(() => {});
       chrome.runtime
         .sendMessage({
           type: 'TNT_AUTH_UPDATED',

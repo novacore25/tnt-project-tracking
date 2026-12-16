@@ -15,9 +15,15 @@ export async function GET(request: Request) {
       return NextResponse.json({ success: false, error: 'Parameter code wajib diisi.' }, { status: 400 });
     }
 
-    const rows = asRows<{ id: number; status: string }>(
+    const rows = asRows<{
+      id: number;
+      status: string;
+      raw_token: string | null;
+      approved_email: string | null;
+      approved_name: string | null;
+    }>(
       await db.execute(sql`
-        SELECT id, status
+        SELECT id, status, raw_token, approved_email, approved_name
         FROM wa_extension_pairing_sessions
         WHERE pairing_code = ${code}
           AND expires_at > NOW()
@@ -34,38 +40,14 @@ export async function GET(request: Request) {
       return NextResponse.json({ success: true, status: 'pending' });
     }
 
-    if (row.status === 'approved') {
-      // Ambil token sekali saja secara atomik lalu hapus raw_token dari DB
-      const consumedRows = asRows<{
-        raw_token: string | null;
-        approved_email: string | null;
-        approved_name: string | null;
-      }>(
-        await db.execute(sql`
-          UPDATE wa_extension_pairing_sessions
-          SET
-            status = 'consumed',
-            raw_token = NULL,
-            consumed_at = NOW()
-          WHERE id = ${row.id}
-            AND status = 'approved'
-            AND raw_token IS NOT NULL
-          RETURNING raw_token, approved_email, approved_name
-        `)
-      );
-
-      const consumed = consumedRows[0];
-      if (!consumed?.raw_token) {
-        return NextResponse.json({ success: true, status: 'consumed' });
-      }
-
+    if (row.status === 'approved' && row.raw_token) {
       return NextResponse.json({
         success: true,
         status: 'approved',
-        token: consumed.raw_token,
+        token: row.raw_token,
         user: {
-          email: consumed.approved_email,
-          nama: consumed.approved_name,
+          email: row.approved_email,
+          nama: row.approved_name,
         },
       });
     }
@@ -77,5 +59,30 @@ export async function GET(request: Request) {
       { success: false, error: 'Gagal memeriksa status pairing.' },
       { status: 500 }
     );
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const body = (await request.json().catch(() => ({}))) as { code?: string };
+    const code = (body?.code || '').trim();
+    if (!code) {
+      return NextResponse.json({ success: false, error: 'Parameter code wajib diisi.' }, { status: 400 });
+    }
+
+    await db.execute(sql`
+      UPDATE wa_extension_pairing_sessions
+      SET
+        status = 'consumed',
+        raw_token = NULL,
+        consumed_at = NOW()
+      WHERE pairing_code = ${code}
+        AND status = 'approved'
+    `);
+
+    return NextResponse.json({ success: true });
+  } catch (err) {
+    console.error('POST /api/wa-extension/pairing/status ack error:', err);
+    return NextResponse.json({ success: false, error: 'Gagal menyelesaikan pairing.' }, { status: 500 });
   }
 }

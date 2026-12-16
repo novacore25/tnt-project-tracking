@@ -787,6 +787,10 @@ async function init() {
     el('inputWaAccount').value = state.config.waAccountLabel || '';
     el('inputPicToken').value = state.config.picToken || '';
     el('inputBaseUrl').value = state.config.baseUrl || 'https://campaign.tntkreatif.com';
+    if (state.config.activePairingCode) {
+      setPairingButtonsVisible(true);
+      startSidepanelPairingWatch(state.config.activePairingCode);
+    }
   }
 
   const cartRes = await sendBg({ type: 'GET_VT_CART' });
@@ -862,9 +866,16 @@ function stopSidepanelPairingWatch() {
   }
 }
 
+function setPairingButtonsVisible(visible) {
+  el('btnCheckPairingBanner')?.classList.toggle('hidden', !visible);
+  el('btnCheckPairingSettings')?.classList.toggle('hidden', !visible);
+}
+
 function applyAuthSuccess(data, picToken) {
   if (!data?.user) return;
   stopSidepanelPairingWatch();
+  setPairingButtonsVisible(false);
+  state.config.activePairingCode = '';
   state.connectedUser = data.user;
   state.campaigns = data.campaigns || [];
   state.queueCampaigns = data.queueCampaigns || [];
@@ -878,6 +889,38 @@ function applyAuthSuccess(data, picToken) {
   showAlert('settingsAlert', `Berhasil terhubung sebagai ${state.connectedUser.nama}!`, true);
   if (state.activePhone) {
     refreshPhonesLookup([state.activePhone]).then(() => renderActiveContext());
+  }
+}
+
+async function triggerCheckPairingNow(btnEl) {
+  const orig = btnEl?.textContent || '';
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = '⏳ Mengecek...';
+  }
+  try {
+    const res = await sendBg({ type: 'CHECK_PAIRING_STATUS', code: state.config.activePairingCode || '' });
+    if (res?.status === 'approved' && res?.data?.user) {
+      applyAuthSuccess(res.data, res.picToken);
+      return;
+    }
+    if (res?.status === 'pending') {
+      showAlert('settingsAlert', 'Link masih menunggu persetujuan. Klik "Hubungkan Ekstensi WA" di tab browser yang lain.', false);
+    } else if (res?.status === 'expired') {
+      setPairingButtonsVisible(false);
+      state.config.activePairingCode = '';
+      showAlert('settingsAlert', 'Link login sudah kedaluwarsa. Klik "Salin Link Login" lagi.', false);
+    } else if (res?.status === 'none') {
+      setPairingButtonsVisible(false);
+      showAlert('settingsAlert', 'Belum ada link login aktif. Klik "Salin Link Login" terlebih dahulu.', false);
+    } else if (!res?.success) {
+      showAlert('settingsAlert', res?.error || 'Gagal mengecek status link login.', false);
+    }
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = orig;
+    }
   }
 }
 
@@ -926,6 +969,8 @@ async function triggerCopyLoginLink(btnEl) {
       'Link login disalin! Paste & buka di profil Chrome yang login akun Google TNT, lalu klik Hubungkan.',
       true
     );
+    state.config.activePairingCode = res.code;
+    setPairingButtonsVisible(true);
     startSidepanelPairingWatch(res.code);
     setTimeout(() => {
       if (btnEl) btnEl.textContent = orig;
@@ -943,6 +988,8 @@ el('btnGoogleLoginBanner')?.addEventListener('click', triggerGoogleLogin);
 el('btnGoogleLoginSettings')?.addEventListener('click', triggerGoogleLogin);
 el('btnCopyLoginBanner')?.addEventListener('click', (e) => triggerCopyLoginLink(e.currentTarget));
 el('btnCopyLoginSettings')?.addEventListener('click', (e) => triggerCopyLoginLink(e.currentTarget));
+el('btnCheckPairingBanner')?.addEventListener('click', (e) => triggerCheckPairingNow(e.currentTarget));
+el('btnCheckPairingSettings')?.addEventListener('click', (e) => triggerCheckPairingNow(e.currentTarget));
 
 el('btnLogoutExtension')?.addEventListener('click', async () => {
   await sendBg({ type: 'LOGOUT_TNT' });
