@@ -314,12 +314,22 @@ export async function fetchApprovedCreatorsForBatch(campaignId: number) {
   }
 }
 
-export async function fetchMutationsPaginated(page: number, limit: number, month: string, search: string, paymentType: string = 'all') {
-  const offset = (page - 1) * limit;
-  
-  let whereConditions: any[] = [];
+function buildMutationsWhereClause(
+  month: string,
+  search: string,
+  paymentType: string = 'all',
+  startDate?: string,
+  endDate?: string
+) {
+  const whereConditions: any[] = [];
   if (month !== 'all') {
     whereConditions.push(sql`paid_month = ${month}`);
+  }
+  if (startDate && startDate.trim()) {
+    whereConditions.push(sql`(paid_at AT TIME ZONE 'Asia/Jakarta')::date >= ${startDate.trim()}::date`);
+  }
+  if (endDate && endDate.trim()) {
+    whereConditions.push(sql`(paid_at AT TIME ZONE 'Asia/Jakarta')::date <= ${endDate.trim()}::date`);
   }
   if (paymentType === 'ads') {
     whereConditions.push(sql`payment_type = 'ads'`);
@@ -331,9 +341,22 @@ export async function fetchMutationsPaginated(page: number, limit: number, month
     whereConditions.push(sql`(nama_penerima ILIKE ${s} OR username ILIKE ${s} OR campaign_nama ILIKE ${s})`);
   }
 
-  const whereClause = whereConditions.length > 0
+  return whereConditions.length > 0
     ? sql`WHERE ${sql.join(whereConditions, sql` AND `)}`
     : sql``;
+}
+
+export async function fetchMutationsPaginated(
+  page: number,
+  limit: number,
+  month: string,
+  search: string,
+  paymentType: string = 'all',
+  startDate?: string,
+  endDate?: string
+) {
+  const offset = (page - 1) * limit;
+  const whereClause = buildMutationsWhereClause(month, search, paymentType, startDate, endDate);
 
   const [rows, countRes] = await Promise.all([
     db.execute(sql`
@@ -352,24 +375,14 @@ export async function fetchMutationsPaginated(page: number, limit: number, month
   return { data: (rows as unknown as any[]) || [], count };
 }
 
-export async function fetchMutationsExport(month: string, search: string, paymentType: string = 'all') {
-  let whereConditions: any[] = [];
-  if (month !== 'all') {
-    whereConditions.push(sql`paid_month = ${month}`);
-  }
-  if (paymentType === 'ads') {
-    whereConditions.push(sql`payment_type = 'ads'`);
-  } else if (paymentType === 'kreator') {
-    whereConditions.push(sql`payment_type != 'ads'`);
-  }
-  if (search && search.trim()) {
-    const s = `%${search.trim()}%`;
-    whereConditions.push(sql`(nama_penerima ILIKE ${s} OR username ILIKE ${s} OR campaign_nama ILIKE ${s})`);
-  }
-
-  const whereClause = whereConditions.length > 0
-    ? sql`WHERE ${sql.join(whereConditions, sql` AND `)}`
-    : sql``;
+export async function fetchMutationsExport(
+  month: string,
+  search: string,
+  paymentType: string = 'all',
+  startDate?: string,
+  endDate?: string
+) {
+  const whereClause = buildMutationsWhereClause(month, search, paymentType, startDate, endDate);
 
   const rows = await db.execute(sql`
     SELECT * FROM public.vw_payment_mutations

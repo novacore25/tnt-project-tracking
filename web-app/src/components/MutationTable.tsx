@@ -15,6 +15,8 @@ export function MutationTable() {
   const { profile } = useAuth();
   const userRole = profile?.role || '';
   const [selectedMonth, setSelectedMonth] = useState<string>('all');
+  const [startDate, setStartDate] = useState<string>('');
+  const [endDate, setEndDate] = useState<string>('');
   const [searchTerm, setSearchTerm] = useState<string>('');
   
   const [mutations, setMutations] = useState<any[]>([]);
@@ -53,7 +55,7 @@ export function MutationTable() {
   const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const result = await fetchMutationsPaginated(page, limit, selectedMonth, searchTerm, paymentType);
+      const result = await fetchMutationsPaginated(page, limit, selectedMonth, searchTerm, paymentType, startDate, endDate);
       setMutations(result.data || []);
       setTotalCount(result.count || 0);
     } catch (err) {
@@ -61,11 +63,11 @@ export function MutationTable() {
     } finally {
       setIsLoading(false);
     }
-  }, [page, limit, selectedMonth, searchTerm, paymentType]);
+  }, [page, limit, selectedMonth, searchTerm, paymentType, startDate, endDate]);
 
   useEffect(() => {
     setPage(1);
-  }, [selectedMonth, searchTerm, paymentType]);
+  }, [selectedMonth, searchTerm, paymentType, startDate, endDate]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -119,6 +121,7 @@ export function MutationTable() {
   const buildExportRows = (items: any[]) => {
     return items.map((m, idx) => {
       const d = formatDateTime(m.paid_at);
+      const dSubmitted = formatDateTime(m.submitted_at);
       const baseNominal = m.actual_transfer != null ? Number(m.actual_transfer) : Number(m.nominal || 0);
       const fee = Number(m.biaya_transfer || 0);
       const total = baseNominal + fee;
@@ -126,7 +129,8 @@ export function MutationTable() {
 
       return {
         "No": idx + 1,
-        "Tanggal Bayar": d,
+        "Tanggal Pelunasan": d,
+        "Tanggal Diajukan": dSubmitted,
         "Campaign": m.campaign_nama || '-',
         "Batch": m.batch_label || '-',
         "Username": m.username ? `@${m.username}` : '-',
@@ -151,7 +155,7 @@ export function MutationTable() {
       if (selectedOnly) {
         rawData = Array.from(selectedItems.values());
       } else {
-        rawData = await fetchMutationsExport(selectedMonth, searchTerm, paymentType);
+        rawData = await fetchMutationsExport(selectedMonth, searchTerm, paymentType, startDate, endDate);
       }
 
       if (rawData.length === 0) {
@@ -165,7 +169,8 @@ export function MutationTable() {
       // Auto column width
       const colWidths = [
         { wch: 6 },  // No
-        { wch: 20 }, // Tanggal
+        { wch: 20 }, // Tanggal Pelunasan
+        { wch: 20 }, // Tanggal Diajukan
         { wch: 25 }, // Campaign
         { wch: 25 }, // Batch
         { wch: 20 }, // Username
@@ -206,7 +211,7 @@ export function MutationTable() {
       if (selectedOnly) {
         rawData = Array.from(selectedItems.values());
       } else {
-        rawData = await fetchMutationsExport(selectedMonth, searchTerm, paymentType);
+        rawData = await fetchMutationsExport(selectedMonth, searchTerm, paymentType, startDate, endDate);
       }
 
       if (rawData.length === 0) {
@@ -214,9 +219,10 @@ export function MutationTable() {
         return;
       }
 
-      const headers = ['No', 'Tanggal', 'Campaign', 'Batch', 'Penerima', 'Username', 'Bank', 'Rekening', 'Tipe Pembayaran', 'Nominal', 'Biaya Transfer', 'Total', 'Catatan', 'Bukti Transfer'];
+      const headers = ['No', 'Tanggal Pelunasan', 'Tanggal Diajukan', 'Campaign', 'Batch', 'Penerima', 'Username', 'Bank', 'Rekening', 'Tipe Pembayaran', 'Nominal', 'Biaya Transfer', 'Total', 'Catatan', 'Bukti Transfer'];
       const rows = rawData.map((m, idx) => {
         const d = formatDateTime(m.paid_at);
+        const dSubmitted = formatDateTime(m.submitted_at);
         const baseNominal = m.actual_transfer != null ? Number(m.actual_transfer) : Number(m.nominal || 0);
         const fee = Number(m.biaya_transfer || 0);
         const total = baseNominal + fee;
@@ -224,6 +230,7 @@ export function MutationTable() {
         return [
           idx + 1,
           d,
+          dSubmitted,
           m.campaign_nama || '-',
           m.batch_label || '-',
           m.nama_penerima || '-',
@@ -281,8 +288,26 @@ export function MutationTable() {
             <option value="kreator">Kreator Saja</option>
             <option value="ads">Ads Saja</option>
           </select>
+          <div className="flex items-center gap-1.5 bg-white border border-slate-300 rounded-lg px-2 py-1">
+            <span className="text-[11px] text-slate-500 font-medium">Tgl:</span>
+            <input
+              type="date"
+              value={startDate}
+              onChange={e => setStartDate(e.target.value)}
+              className="text-xs text-slate-700 outline-none bg-transparent"
+              title="Dari tanggal pelunasan"
+            />
+            <span className="text-slate-400 text-xs">–</span>
+            <input
+              type="date"
+              value={endDate}
+              onChange={e => setEndDate(e.target.value)}
+              className="text-xs text-slate-700 outline-none bg-transparent"
+              title="Sampai tanggal pelunasan"
+            />
+          </div>
           <button 
-            onClick={() => { setSelectedMonth('all'); setSearchTerm(''); setPaymentType('all'); clearSelection(); }}
+            onClick={() => { setSelectedMonth('all'); setStartDate(''); setEndDate(''); setSearchTerm(''); setPaymentType('all'); clearSelection(); }}
             className="p-2 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors flex items-center gap-1.5 text-sm border border-transparent"
             title="Reset Filter"
           >
@@ -392,7 +417,8 @@ export function MutationTable() {
                   title="Pilih semua baris di halaman ini"
                 />
               </th>
-              <th className="px-4 py-4">Tanggal</th>
+              <th className="px-4 py-4">Tgl Pelunasan</th>
+              <th className="px-4 py-4">Tgl Diajukan</th>
               <th className="px-4 py-4">Penerima & Rekening</th>
               <th className="px-4 py-4">Konteks Pembayaran</th>
               <th className="px-4 py-4">Tipe & Catatan</th>
@@ -403,7 +429,7 @@ export function MutationTable() {
           <tbody className="divide-y divide-slate-50">
             {isLoading ? (
               <tr>
-                <td colSpan={7} className="h-48 text-center">
+                <td colSpan={8} className="h-48 text-center">
                   <div className="flex flex-col items-center justify-center h-full">
                     <Loader2 className="w-8 h-8 animate-spin text-blue-500" />
                     <p className="mt-2 text-slate-500 text-sm">Memuat data mutasi...</p>
@@ -412,7 +438,7 @@ export function MutationTable() {
               </tr>
             ) : mutations.length === 0 ? (
               <tr>
-                <td colSpan={7} className="h-32 text-center text-slate-500">
+                <td colSpan={8} className="h-32 text-center text-slate-500">
                   Tidak ada data mutasi pembayaran yang sesuai.
                 </td>
               </tr>
@@ -421,6 +447,7 @@ export function MutationTable() {
                 const total = (m.nominal || 0) + (m.biaya_transfer || 0);
                 const bankName = m.bank_name || m.metode_pembayaran || 'Bank';
                 const datePaid = formatDateTime(m.paid_at);
+                const dateSubmitted = formatDateTime(m.submitted_at);
                 const isSelected = selectedItems.has(m.id);
                 
                 return (
@@ -440,6 +467,9 @@ export function MutationTable() {
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap text-slate-500 text-xs">
                       {datePaid}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap text-slate-500 text-xs">
+                      {dateSubmitted}
                     </td>
                     <td className="px-4 py-3">
                       <div className="font-semibold text-slate-800">{m.nama_penerima || '-'}</div>
