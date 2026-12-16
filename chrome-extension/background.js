@@ -812,6 +812,8 @@ chrome.runtime.onInstalled.addListener(() => {
       url: [
         '*://partner.tiktokshop.com/*',
         '*://affiliate.tiktok.com/*',
+        '*://affiliate.tiktokshop.com/*',
+        '*://affiliate-id.tokopedia.com/*',
         '*://seller-id.tokopedia.com/*',
         '*://seller-id.tiktok.com/*',
         '*://seller.tiktok.com/*',

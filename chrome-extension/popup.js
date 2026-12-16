@@ -19,7 +19,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (activeTab?.id) {
           chrome.tabs.sendMessage(activeTab.id, { action: 'TOGGLE_PANEL_VISIBILITY' }, (res) => {
             if (chrome.runtime.lastError) {
-              showMessage('Buka tab TikTok Partner Center terlebih dahulu.');
+              showMessage('Buka atau refresh (F5) tab Partner / Seller / Affiliate Center terlebih dahulu.');
             } else {
               window.close();
             }
