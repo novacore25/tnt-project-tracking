@@ -1241,8 +1241,8 @@
    */
   function freezeAndPruneMedia() {
     try {
-      // 1. Pause dan matikan buffering semua video di halaman
-      const allVideos = document.querySelectorAll('video');
+      // 1. Matikan & kosongkan buffer SEMUA <video>/<audio> di halaman Find Creators (hemat ratusan MB RAM)
+      const allVideos = document.querySelectorAll('video, audio');
       for (const v of allVideos) {
         try {
           if (!v.paused) v.pause();
@@ -1250,56 +1250,40 @@
           v.preload = 'none';
           v.removeAttribute('autoplay');
           v.removeAttribute('preload');
+          v.removeAttribute('poster');
+          v.querySelectorAll('source').forEach((srcEl) => srcEl.removeAttribute('src'));
+          if (v.hasAttribute('src') || v.currentSrc) {
+            v.removeAttribute('src');
+            v.src = '';
+            v.load();
+          }
         } catch (_) {}
       }
 
-      // 2. Buang elemen <video> & <audio> dari kartu yang sudah selesai diproses / di-skip
-      //    + Anti "Aw, Snap!": bersihkan <img> & DOM berat pada baris lama di atas layar sambil kunci tingginya
+      // 2. Kosongkan <img> (avatar & cover video) pada kartu yang sudah diproses di atas layar
+      //    TANPA menimpa card.innerHTML agar React Fiber tidak bocor/crash ("Aw, Snap!")
       const processedCards = Array.from(document.querySelectorAll('[data-tnt-processed="true"]'));
-      const keepRecentCount = 8;
+      const keepRecentCount = 5;
       const pruneLimit = Math.max(0, processedCards.length - keepRecentCount);
 
-      for (let i = 0; i < processedCards.length; i++) {
+      for (let i = 0; i < pruneLimit; i++) {
         const card = processedCards[i];
-        const mediaElements = card.querySelectorAll('video, audio');
-        for (const m of mediaElements) {
-          try {
-            m.pause();
-            m.removeAttribute('src');
-            m.src = '';
-            m.load();
-            m.remove();
-          } catch (_) {}
-        }
-
-        if (i < pruneLimit && card.getAttribute('data-tnt-pruned') !== 'true') {
-          try {
-            const rect = card.getBoundingClientRect();
-            if (rect.bottom < -150) {
-              const h = Math.round(rect.height);
-              const imgs = card.querySelectorAll('img');
-              for (const img of imgs) {
-                try {
-                  img.removeAttribute('srcset');
-                  img.removeAttribute('src');
-                  img.src = '';
-                  img.remove();
-                } catch (_) {}
-              }
-              if (h > 20) {
-                card.style.minHeight = `${h}px`;
-                card.style.height = `${h}px`;
-              }
-              card.setAttribute('data-tnt-pruned', 'true');
-              if (card.tagName === 'TR') {
-                const colCount = Math.max(1, card.children.length || 6);
-                card.innerHTML = `<td colspan="${colCount}" style="color:#94a3b8;font-size:11px;padding:6px 12px;border-bottom:1px solid #f1f5f9;">✓ Diproses & dibersihkan dari RAM</td>`;
-              } else {
-                card.innerHTML = `<div style="color:#94a3b8;font-size:11px;padding:8px 12px;">✓ Diproses & dibersihkan dari RAM</div>`;
-              }
+        if (card.getAttribute('data-tnt-pruned') === 'true') continue;
+        try {
+          const rect = card.getBoundingClientRect();
+          if (rect.bottom < -120) {
+            const imgs = card.querySelectorAll('img');
+            for (const img of imgs) {
+              try {
+                img.removeAttribute('srcset');
+                img.removeAttribute('src');
+                img.src = '';
+                img.style.visibility = 'hidden';
+              } catch (_) {}
             }
-          } catch (_) {}
-        }
+            card.setAttribute('data-tnt-pruned', 'true');
+          }
+        } catch (_) {}
       }
     } catch (_) {}
   }
