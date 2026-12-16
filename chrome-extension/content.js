@@ -821,9 +821,14 @@
       // Klik SATU KALI saja (jangan double click karena core-popover bersifat toggle buka/tutup!)
       targetBtn.click();
 
+      const hasLoadingPopover = () =>
+        Array.from(document.querySelectorAll(CREATOR_DETAIL_SELECTORS.sellerContactPopover)).some(
+          (el) => el.offsetParent !== null || el.getBoundingClientRect().width > 0
+        );
+
       let triedFallback = false;
       const startMs = Date.now();
-      const deadline = startMs + 3200;
+      const deadline = startMs + 6500;
       while (Date.now() < deadline) {
         popover = findOpenContactPopover();
         if (popover) {
@@ -831,7 +836,7 @@
           break;
         }
 
-        if (!triedFallback && Date.now() - startMs > 750) {
+        if (!triedFallback && Date.now() - startMs > 850 && !hasLoadingPopover()) {
           triedFallback = true;
           const fallbackTarget =
             targetBtn.closest('div[data-e2e="0af7a642-88d7-376d"]') ||
