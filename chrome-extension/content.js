@@ -83,7 +83,9 @@
         : window.location.pathname.includes('/partner/im')
         ? 'IM'
         : 'LIST';
-      const siteTag = window.location.hostname.includes('seller') || window.location.hostname.includes('tokopedia.com')
+      const siteTag = window.location.hostname.includes('affiliate')
+        ? 'AC'
+        : window.location.hostname.includes('seller') || window.location.hostname.includes('tokopedia.com')
         ? 'SC'
         : 'PC';
       const msg = `[${ts}] [${siteTag}:${tabRole}] ${step}${detail ? ' | ' + detail : ''}`;
@@ -102,7 +104,9 @@
   // 1. SELEKTOR DOM TERVERIFIKASI (TikTok Partner Center)
   // ============================================================================
   const isSellerCenterSite = () =>
-    window.location.hostname.includes('seller') || window.location.hostname.includes('tokopedia.com');
+    window.location.hostname.includes('seller') ||
+    window.location.hostname.includes('tokopedia.com') ||
+    window.location.hostname.includes('affiliate');
 
   const FIND_CREATORS_SELECTORS = {
     scrollContainer: 'div[data-e2e="9d644e6c-6279-450c"] > div[style*="overflow: scroll"]',

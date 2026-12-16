@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "TNT Scrapping Creator",
-  "version": "2.0.0",
-  "description": "Auto-Scrape Kreator TikTok Partner Center dengan Buku Catatan Anti-Duplikat & Staging Creator TNT",
+  "version": "2.0.1",
+  "description": "Auto-Scrape Kreator TikTok Partner Center, Seller Center & Affiliate Center dengan Buku Catatan Anti-Duplikat & Staging Creator TNT",
   "permissions": [
     "storage",
     "tabs",
@@ -11,6 +11,8 @@
   "host_permissions": [
     "https://partner.tiktokshop.com/*",
     "https://affiliate.tiktok.com/*",
+    "https://affiliate.tiktokshop.com/*",
+    "https://affiliate-id.tokopedia.com/*",
     "https://seller-id.tokopedia.com/*",
     "https://seller-id.tiktok.com/*",
     "https://seller.tiktok.com/*",
@@ -26,6 +28,8 @@
       "matches": [
         "*://partner.tiktokshop.com/*",
         "*://affiliate.tiktok.com/*",
+        "*://affiliate.tiktokshop.com/*",
+        "*://affiliate-id.tokopedia.com/*",
         "*://seller-id.tokopedia.com/*",
         "*://seller-id.tiktok.com/*",
         "*://seller.tiktok.com/*",
