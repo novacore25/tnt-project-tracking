@@ -37,7 +37,7 @@ export async function POST(request: Request) {
     if (!profile) {
       return NextResponse.json({ success: false, error: 'Profil TNT tidak ditemukan.' }, { status: 403 });
     }
-    if (profile.status && profile.status !== 'active') {
+    if (profile.status && !['approved', 'active'].includes(profile.status.toLowerCase())) {
       return NextResponse.json({ success: false, error: 'Akun TNT Anda belum aktif.' }, { status: 403 });
     }
 

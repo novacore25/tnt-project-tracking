@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TNT WA Follow-Up & Tagging",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "Asisten WhatsApp Web untuk cek antrean kreator, navigasi Next-Next, auto-match database TNT, multi-campaign tagging, dan sync 10+10 chat.",
   "icons": {
     "16": "icons/tnt-wa-icon-16.png",

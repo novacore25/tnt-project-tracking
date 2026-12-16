@@ -163,6 +163,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           return;
         }
 
+        case 'LOGOUT_TNT': {
+          stopPairingPoll();
+          const { baseUrl } = await getConfig();
+          await setStorage({
+            [STORAGE_KEYS.PIC_TOKEN]: '',
+            [STORAGE_KEYS.CACHED_USER]: null,
+            [STORAGE_KEYS.CAMPAIGNS]: [],
+          });
+          sendToWhatsAppTab({
+            type: 'REFRESH_INPAGE_CONTEXT',
+            baseUrl,
+          }).catch(() => {});
+          sendResponse({ success: true });
+          return;
+        }
+
         case 'LOOKUP_PHONES': {
           const cfg = await getConfig();
           const data = await apiFetch('/api/wa-extension/lookup', {

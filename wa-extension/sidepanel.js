@@ -891,6 +891,20 @@ el('btnGoogleLoginSettings')?.addEventListener('click', triggerGoogleLogin);
 el('btnCopyLoginBanner')?.addEventListener('click', (e) => triggerCopyLoginLink(e.currentTarget));
 el('btnCopyLoginSettings')?.addEventListener('click', (e) => triggerCopyLoginLink(e.currentTarget));
 
+el('btnLogoutExtension')?.addEventListener('click', async () => {
+  await sendBg({ type: 'LOGOUT_TNT' });
+  state.connectedUser = null;
+  state.config.cachedUser = null;
+  state.config.picToken = '';
+  state.campaigns = [];
+  state.queueCampaigns = [];
+  if (el('inputPicToken')) el('inputPicToken').value = '';
+  renderConnectionBanner();
+  populateCampaignSelects();
+  renderActiveContext();
+  showAlert('settingsAlert', 'Akun diputus. Silakan Login Google atau Salin Link Login untuk menghubungkan akun lain.', true);
+});
+
 el('btnToggleSettings').addEventListener('click', () => {
   el('settingsPanel').classList.toggle('hidden');
 });

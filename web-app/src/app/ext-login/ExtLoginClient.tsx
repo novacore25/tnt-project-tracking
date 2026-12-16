@@ -114,6 +114,15 @@ export default function ExtLoginClient({ code, user }: ExtLoginClientProps) {
             >
               {loading ? 'Menghubungkan...' : '✅ Hubungkan Ekstensi WA ke Akun Ini'}
             </button>
+
+            <button
+              type="button"
+              onClick={() => signIn('google', { callbackUrl: `/ext-login?code=${encodeURIComponent(code)}` }, { prompt: 'select_account' })}
+              disabled={loading}
+              className="w-full py-2.5 px-4 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium text-xs cursor-pointer disabled:opacity-60"
+            >
+              🔄 Ganti Akun Google Lain
+            </button>
           </div>
         )}
 
