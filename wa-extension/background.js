@@ -9,6 +9,7 @@ const STORAGE_KEYS = {
   CAMPAIGNS: 'tnt_wa_campaigns',
   BLAST_TEMPLATES: 'tnt_wa_blast_templates',
   INPAGE_ENABLED: 'tnt_wa_inpage_enabled',
+  ACTIVE_PAIRING_CODE: 'tnt_wa_active_pairing_code',
 };
 
 const DEFAULT_BASE_URL = 'https://campaign.tntkreatif.com';
@@ -158,8 +159,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             sendResponse({ success: false, error: data?.error || `HTTP ${resp.status}` });
             return;
           }
+          await setStorage({ [STORAGE_KEYS.ACTIVE_PAIRING_CODE]: data.code });
           startPairingPoll(baseUrl, data.code);
           sendResponse({ success: true, code: data.code, loginUrl: data.loginUrl });
+          return;
+        }
+
+        case 'CHECK_PAIRING_STATUS': {
+          const { baseUrl } = await getConfig();
+          const stStore = await getStorage([STORAGE_KEYS.ACTIVE_PAIRING_CODE]);
+          const code = (message.code || stStore[STORAGE_KEYS.ACTIVE_PAIRING_CODE] || '').trim();
+          if (!code) {
+            sendResponse({ success: true, status: 'none' });
+            return;
+          }
+          const result = await checkPairingOnce(baseUrl, code);
+          sendResponse(result);
           return;
         }
 
@@ -170,6 +185,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             [STORAGE_KEYS.PIC_TOKEN]: '',
             [STORAGE_KEYS.CACHED_USER]: null,
             [STORAGE_KEYS.CAMPAIGNS]: [],
+            [STORAGE_KEYS.ACTIVE_PAIRING_CODE]: '',
           });
           sendToWhatsAppTab({
             type: 'REFRESH_INPAGE_CONTEXT',
@@ -549,11 +565,61 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 let activePairingTimer = null;
+let pairingCheckInFlight = false;
 
 function stopPairingPoll() {
   if (activePairingTimer) {
     clearInterval(activePairingTimer);
     activePairingTimer = null;
+  }
+}
+
+async function checkPairingOnce(baseUrl, code) {
+  if (!code || pairingCheckInFlight) return { success: true, status: 'pending' };
+  pairingCheckInFlight = true;
+  try {
+    const resp = await fetch(
+      `${baseUrl}/api/wa-extension/pairing/status?code=${encodeURIComponent(code)}`,
+      { method: 'GET', cache: 'no-store' }
+    );
+    const st = await resp.json().catch(() => ({}));
+    if (!resp.ok || !st?.success) {
+      return { success: false, error: st?.error || `HTTP ${resp.status}` };
+    }
+    if (st.status === 'expired' || st.status === 'consumed') {
+      stopPairingPoll();
+      await setStorage({ [STORAGE_KEYS.ACTIVE_PAIRING_CODE]: '' });
+      return { success: true, status: st.status };
+    }
+    if (st.status === 'approved' && st.token) {
+      stopPairingPoll();
+      await setStorage({
+        [STORAGE_KEYS.PIC_TOKEN]: st.token,
+        [STORAGE_KEYS.ACTIVE_PAIRING_CODE]: '',
+      });
+      const meData = await apiFetch('/api/wa-extension/me', { method: 'GET' });
+      await setStorage({
+        [STORAGE_KEYS.CACHED_USER]: meData.user || null,
+        [STORAGE_KEYS.CAMPAIGNS]: Array.isArray(meData.campaigns) ? meData.campaigns : [],
+      });
+      chrome.runtime
+        .sendMessage({
+          type: 'TNT_AUTH_UPDATED',
+          data: meData,
+          picToken: st.token,
+        })
+        .catch(() => {});
+      sendToWhatsAppTab({
+        type: 'REFRESH_INPAGE_CONTEXT',
+        baseUrl,
+      }).catch(() => {});
+      return { success: true, status: 'approved', data: meData, picToken: st.token };
+    }
+    return { success: true, status: st.status || 'pending' };
+  } catch (err) {
+    return { success: false, error: err?.message || 'Gagal memeriksa status pairing.' };
+  } finally {
+    pairingCheckInFlight = false;
   }
 }
 
@@ -565,42 +631,7 @@ function startPairingPoll(baseUrl, code) {
       stopPairingPoll();
       return;
     }
-    try {
-      const resp = await fetch(
-        `${baseUrl}/api/wa-extension/pairing/status?code=${encodeURIComponent(code)}`,
-        { method: 'GET' }
-      );
-      const st = await resp.json().catch(() => ({}));
-      if (!st?.success) return;
-      if (st.status === 'expired' || st.status === 'consumed') {
-        stopPairingPoll();
-        return;
-      }
-      if (st.status === 'approved' && st.token) {
-        stopPairingPoll();
-        await setStorage({
-          [STORAGE_KEYS.PIC_TOKEN]: st.token,
-        });
-        const meData = await apiFetch('/api/wa-extension/me', { method: 'GET' });
-        await setStorage({
-          [STORAGE_KEYS.CACHED_USER]: meData.user || null,
-          [STORAGE_KEYS.CAMPAIGNS]: Array.isArray(meData.campaigns) ? meData.campaigns : [],
-        });
-        chrome.runtime
-          .sendMessage({
-            type: 'TNT_AUTH_UPDATED',
-            data: meData,
-            picToken: st.token,
-          })
-          .catch(() => {});
-        sendToWhatsAppTab({
-          type: 'REFRESH_INPAGE_CONTEXT',
-          baseUrl,
-        }).catch(() => {});
-      }
-    } catch {
-      // Coba lagi di interval berikutnya
-    }
+    await checkPairingOnce(baseUrl, code);
   }, 2500);
 }
 

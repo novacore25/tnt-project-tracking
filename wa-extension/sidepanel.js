@@ -852,7 +852,58 @@ async function triggerGoogleLogin() {
   );
 }
 
+let pairingCreateInFlight = false;
+let sidepanelPairingTimer = null;
+
+function stopSidepanelPairingWatch() {
+  if (sidepanelPairingTimer) {
+    clearInterval(sidepanelPairingTimer);
+    sidepanelPairingTimer = null;
+  }
+}
+
+function applyAuthSuccess(data, picToken) {
+  if (!data?.user) return;
+  stopSidepanelPairingWatch();
+  state.connectedUser = data.user;
+  state.campaigns = data.campaigns || [];
+  state.queueCampaigns = data.queueCampaigns || [];
+  if (picToken) {
+    state.config.picToken = picToken;
+    const inp = el('inputPicToken');
+    if (inp) inp.value = picToken;
+  }
+  renderConnectionBanner();
+  populateCampaignSelects();
+  showAlert('settingsAlert', `Berhasil terhubung sebagai ${state.connectedUser.nama}!`, true);
+  if (state.activePhone) {
+    refreshPhonesLookup([state.activePhone]).then(() => renderActiveContext());
+  }
+}
+
+function startSidepanelPairingWatch(code) {
+  stopSidepanelPairingWatch();
+  const startedAt = Date.now();
+  sidepanelPairingTimer = setInterval(async () => {
+    if (state.connectedUser || Date.now() - startedAt > 10 * 60 * 1000) {
+      stopSidepanelPairingWatch();
+      return;
+    }
+    const res = await sendBg({ type: 'CHECK_PAIRING_STATUS', code });
+    if (res?.status === 'approved' && res?.data?.user) {
+      applyAuthSuccess(res.data, res.picToken);
+    } else if (res?.status === 'expired') {
+      stopSidepanelPairingWatch();
+    } else if (res?.status === 'consumed' && !state.connectedUser) {
+      await verifyConnection();
+      if (state.connectedUser) stopSidepanelPairingWatch();
+    }
+  }, 2000);
+}
+
 async function triggerCopyLoginLink(btnEl) {
+  if (pairingCreateInFlight) return;
+  pairingCreateInFlight = true;
   const orig = btnEl?.textContent || '';
   if (btnEl) {
     btnEl.disabled = true;
@@ -875,6 +926,7 @@ async function triggerCopyLoginLink(btnEl) {
       'Link login disalin! Paste & buka di profil Chrome yang login akun Google TNT, lalu klik Hubungkan.',
       true
     );
+    startSidepanelPairingWatch(res.code);
     setTimeout(() => {
       if (btnEl) btnEl.textContent = orig;
     }, 3500);
@@ -882,6 +934,7 @@ async function triggerCopyLoginLink(btnEl) {
     showAlert('settingsAlert', err?.message || 'Gagal menyalin link login.', false);
     if (btnEl) btnEl.textContent = orig;
   } finally {
+    pairingCreateInFlight = false;
     if (btnEl) btnEl.disabled = false;
   }
 }
@@ -1830,20 +1883,7 @@ el('btnSaveAndNext').addEventListener('click', () => handleSaveTag(true));
 // Listen event real-time dari content.js (via background.js)
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg.type === 'TNT_AUTH_UPDATED' && msg.data?.user) {
-    state.connectedUser = msg.data.user;
-    state.campaigns = msg.data.campaigns || [];
-    state.queueCampaigns = msg.data.queueCampaigns || [];
-    if (msg.picToken) {
-      state.config.picToken = msg.picToken;
-      const inp = el('inputPicToken');
-      if (inp) inp.value = msg.picToken;
-    }
-    renderConnectionBanner();
-    populateCampaignSelects();
-    showAlert('settingsAlert', `Login Google berhasil: ${state.connectedUser.nama}`, true);
-    if (state.activePhone) {
-      refreshPhonesLookup([state.activePhone]).then(() => renderActiveContext());
-    }
+    applyAuthSuccess(msg.data, msg.picToken);
     return;
   }
 
@@ -1876,6 +1916,16 @@ chrome.runtime.onMessage.addListener((msg) => {
       found.waTimestamp = msg.timestamp;
       renderQueue();
     }
+  }
+});
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== 'local') return;
+  if (changes.tnt_wa_pic_token?.newValue && !state.connectedUser) {
+    state.config.picToken = changes.tnt_wa_pic_token.newValue;
+    const inp = el('inputPicToken');
+    if (inp) inp.value = state.config.picToken;
+    verifyConnection();
   }
 });
 
