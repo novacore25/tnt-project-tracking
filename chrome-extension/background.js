@@ -528,6 +528,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     }
 
     if (action === 'DETAIL_TAB_CAPTCHA_DETECTED') {
+      applyLowRamRule(false).catch(() => {});
       const detailTabId = sender?.tab?.id || null;
       if (detailTabId) {
         chrome.tabs.update(detailTabId, { active: true }).catch(() => {});
@@ -542,11 +543,24 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     }
 
     if (action === 'DETAIL_TAB_CAPTCHA_RESOLVED') {
+      chrome.storage.local.get([LOW_RAM_STORAGE_KEY], (r) => {
+        if (r?.[LOW_RAM_STORAGE_KEY]) applyLowRamRule(true).catch(() => {});
+      });
       const nextState = await updateAutoState({
         isPausedCaptcha: false,
         statusMessage: '✅ Captcha selesai! Melanjutkan ekstraksi profil kreator...',
       });
       sendResponse({ success: true, state: nextState });
+      return;
+    }
+
+    if (action === 'SET_LOW_RAM_MODE') {
+      const enabled = Boolean(request.enabled);
+      await new Promise((resolve) =>
+        chrome.storage.local.set({ [LOW_RAM_STORAGE_KEY]: enabled }, resolve)
+      );
+      await applyLowRamRule(enabled);
+      sendResponse({ success: true, enabled });
       return;
     }
 
@@ -804,9 +818,57 @@ chrome.tabs.onCreated.addListener(async (tab) => {
   }
 });
 
+const LOW_RAM_RULE_ID = 9001;
+const LOW_RAM_STORAGE_KEY = 'tnt_opt_low_ram';
+
+async function applyLowRamRule(enabled) {
+  if (!chrome.declarativeNetRequest?.updateDynamicRules) return;
+  try {
+    if (!enabled) {
+      await chrome.declarativeNetRequest.updateDynamicRules({
+        removeRuleIds: [LOW_RAM_RULE_ID],
+      });
+      return;
+    }
+    await chrome.declarativeNetRequest.updateDynamicRules({
+      removeRuleIds: [LOW_RAM_RULE_ID],
+      addRules: [
+        {
+          id: LOW_RAM_RULE_ID,
+          priority: 1,
+          action: { type: 'block' },
+          condition: {
+            resourceTypes: ['image', 'media'],
+            initiatorDomains: [
+              'affiliate-id.tokopedia.com',
+              'affiliate.tiktok.com',
+              'affiliate.tiktokshop.com',
+              'partner.tiktokshop.com',
+              'seller-id.tokopedia.com',
+              'seller-id.tiktok.com',
+              'seller.tiktok.com',
+            ],
+            excludedRequestDomains: [
+              'captcha-sg.tiktokv.com',
+              'captcha.tiktokv.com',
+              'verification-va.tiktokv.com',
+              'verify.snssdk.com',
+            ],
+          },
+        },
+      ],
+    });
+  } catch (err) {
+    console.warn('[TNT] applyLowRamRule error:', err);
+  }
+}
+
 // Saat ekstensi di-install / di-reload di chrome://extensions, otomatis re-inject content.js
 // ke semua tab TikTok Partner Center yang sedang terbuka agar tidak terjadi "Extension context invalidated"
 chrome.runtime.onInstalled.addListener(() => {
+  chrome.storage.local.get([LOW_RAM_STORAGE_KEY], (r) => {
+    applyLowRamRule(Boolean(r?.[LOW_RAM_STORAGE_KEY])).catch(() => {});
+  });
   chrome.tabs.query(
     {
       url: [

@@ -2003,6 +2003,15 @@
             <span id="tnt-toggle-hint" style="font-size:10px;color:#34d399;font-weight:700;">Lengkap (WA/Email)</span>
           </div>
 
+          <!-- Setting 1b: Toggle Mode Hemat RAM (Blokir Gambar & Video) -->
+          <div style="background:rgba(255,255,255,0.04);padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;">
+            <label for="tnt-toggle-lowram" style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:11px;color:#f1f5f9;font-weight:600;user-select:none;">
+              <input type="checkbox" id="tnt-toggle-lowram" style="width:16px;height:16px;accent-color:#10b981;cursor:pointer;">
+              <span>⚡ Hemat RAM (Teks Saja)</span>
+            </label>
+            <span id="tnt-lowram-hint" style="font-size:10px;color:#94a3b8;font-weight:700;">Normal</span>
+          </div>
+
           <!-- Setting 2: Manajemen Buku Catatan -->
           <div style="display:flex;gap:6px;">
             <button id="tnt-btn-sync-book" style="flex:1;padding:7px 8px;border-radius:7px;border:1px solid rgba(255,255,255,0.15);background:rgba(255,255,255,0.06);color:#f8fafc;font-weight:600;font-size:10.5px;cursor:pointer;">
@@ -2259,9 +2268,9 @@
       });
     }
 
-    // Load & listen toggle opsi Buka Kontak (IM Chat)
+    // Load & listen toggle opsi Buka Kontak (IM Chat) & Hemat RAM
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-      chrome.storage.local.get(['tnt_opt_scrape_contacts'], (res) => {
+      chrome.storage.local.get(['tnt_opt_scrape_contacts', 'tnt_opt_low_ram'], (res) => {
         const isChecked = res.tnt_opt_scrape_contacts !== false; // default true
         const chk = document.getElementById('tnt-toggle-contacts');
         const hint = document.getElementById('tnt-toggle-hint');
@@ -2270,8 +2279,32 @@
           hint.textContent = isChecked ? 'Lengkap (WA/Email)' : '⚡ Cepat (Detail Saja)';
           hint.style.color = isChecked ? '#34d399' : '#f59e0b';
         }
+
+        const isLowRam = Boolean(res.tnt_opt_low_ram);
+        const lowRamChk = document.getElementById('tnt-toggle-lowram');
+        const lowRamHint = document.getElementById('tnt-lowram-hint');
+        if (lowRamChk) lowRamChk.checked = isLowRam;
+        if (lowRamHint) {
+          lowRamHint.textContent = isLowRam ? '⚡ Aktif (No Media)' : 'Normal';
+          lowRamHint.style.color = isLowRam ? '#34d399' : '#94a3b8';
+        }
       });
     }
+
+    document.getElementById('tnt-toggle-lowram')?.addEventListener('change', (e) => {
+      const enabled = e.target.checked;
+      const hint = document.getElementById('tnt-lowram-hint');
+      if (hint) {
+        hint.textContent = enabled ? '⚡ Aktif (No Media)' : 'Normal';
+        hint.style.color = enabled ? '#34d399' : '#94a3b8';
+      }
+      safeSendMessage({ action: 'SET_LOW_RAM_MODE', enabled });
+      updateFloatingStatus(
+        enabled
+          ? '⚡ Mode Hemat RAM aktif! Gambar & video diblokir untuk baris baru (F5 agar bersih total).'
+          : '🖼️ Mode Hemat RAM dimatikan (F5 agar gambar tampil kembali).'
+      );
+    });
 
     document.getElementById('tnt-toggle-contacts')?.addEventListener('change', (e) => {
       const isChecked = e.target.checked;

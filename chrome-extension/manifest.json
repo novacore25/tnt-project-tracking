@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
   "name": "TNT Scrapping Creator",
-  "version": "2.0.5",
+  "version": "2.1.0",
   "description": "Auto-Scrape Kreator TikTok Partner Center, Seller Center & Affiliate Center dengan Buku Catatan Anti-Duplikat & Staging Creator TNT",
   "permissions": [
     "storage",
     "tabs",
-    "scripting"
+    "scripting",
+    "declarativeNetRequest"
   ],
   "host_permissions": [
     "https://partner.tiktokshop.com/*",
