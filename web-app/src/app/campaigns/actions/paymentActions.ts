@@ -319,17 +319,19 @@ function buildMutationsWhereClause(
   search: string,
   paymentType: string = 'all',
   startDate?: string,
-  endDate?: string
+  endDate?: string,
+  dateField: 'paid_at' | 'submitted_at' = 'paid_at'
 ) {
   const whereConditions: any[] = [];
   if (month !== 'all') {
     whereConditions.push(sql`paid_month = ${month}`);
   }
+  const dateCol = dateField === 'submitted_at' ? sql`submitted_at` : sql`paid_at`;
   if (startDate && startDate.trim()) {
-    whereConditions.push(sql`(paid_at AT TIME ZONE 'Asia/Jakarta')::date >= ${startDate.trim()}::date`);
+    whereConditions.push(sql`(${dateCol} AT TIME ZONE 'Asia/Jakarta')::date >= ${startDate.trim()}::date`);
   }
   if (endDate && endDate.trim()) {
-    whereConditions.push(sql`(paid_at AT TIME ZONE 'Asia/Jakarta')::date <= ${endDate.trim()}::date`);
+    whereConditions.push(sql`(${dateCol} AT TIME ZONE 'Asia/Jakarta')::date <= ${endDate.trim()}::date`);
   }
   if (paymentType === 'ads') {
     whereConditions.push(sql`payment_type = 'ads'`);
@@ -353,10 +355,11 @@ export async function fetchMutationsPaginated(
   search: string,
   paymentType: string = 'all',
   startDate?: string,
-  endDate?: string
+  endDate?: string,
+  dateField: 'paid_at' | 'submitted_at' = 'paid_at'
 ) {
   const offset = (page - 1) * limit;
-  const whereClause = buildMutationsWhereClause(month, search, paymentType, startDate, endDate);
+  const whereClause = buildMutationsWhereClause(month, search, paymentType, startDate, endDate, dateField);
 
   const [rows, countRes] = await Promise.all([
     db.execute(sql`
@@ -380,9 +383,10 @@ export async function fetchMutationsExport(
   search: string,
   paymentType: string = 'all',
   startDate?: string,
-  endDate?: string
+  endDate?: string,
+  dateField: 'paid_at' | 'submitted_at' = 'paid_at'
 ) {
-  const whereClause = buildMutationsWhereClause(month, search, paymentType, startDate, endDate);
+  const whereClause = buildMutationsWhereClause(month, search, paymentType, startDate, endDate, dateField);
 
   const rows = await db.execute(sql`
     SELECT * FROM public.vw_payment_mutations

@@ -15,9 +15,18 @@ export function MutationTable() {
   const { profile } = useAuth();
   const userRole = profile?.role || '';
   const [selectedMonth, setSelectedMonth] = useState<string>('all');
+  const [dateField, setDateField] = useState<'paid_at' | 'submitted_at'>('paid_at');
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
   const [searchTerm, setSearchTerm] = useState<string>('');
+
+  // Export Modal state
+  const [showExportModal, setShowExportModal] = useState<boolean>(false);
+  const [exportFormat, setExportFormat] = useState<'excel' | 'csv'>('excel');
+  const [exportScope, setExportScope] = useState<'selected' | 'range'>('range');
+  const [exportDateField, setExportDateField] = useState<'paid_at' | 'submitted_at'>('paid_at');
+  const [exportStartDate, setExportStartDate] = useState<string>('');
+  const [exportEndDate, setExportEndDate] = useState<string>('');
   
   const [mutations, setMutations] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -55,7 +64,7 @@ export function MutationTable() {
   const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const result = await fetchMutationsPaginated(page, limit, selectedMonth, searchTerm, paymentType, startDate, endDate);
+      const result = await fetchMutationsPaginated(page, limit, selectedMonth, searchTerm, paymentType, startDate, endDate, dateField);
       setMutations(result.data || []);
       setTotalCount(result.count || 0);
     } catch (err) {
@@ -63,11 +72,11 @@ export function MutationTable() {
     } finally {
       setIsLoading(false);
     }
-  }, [page, limit, selectedMonth, searchTerm, paymentType, startDate, endDate]);
+  }, [page, limit, selectedMonth, searchTerm, paymentType, startDate, endDate, dateField]);
 
   useEffect(() => {
     setPage(1);
-  }, [selectedMonth, searchTerm, paymentType, startDate, endDate]);
+  }, [selectedMonth, searchTerm, paymentType, startDate, endDate, dateField]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -147,15 +156,39 @@ export function MutationTable() {
     });
   };
 
+  const openExportModal = (fmt: 'excel' | 'csv') => {
+    setExportFormat(fmt);
+    setExportScope(selectedItems.size > 0 ? 'selected' : 'range');
+    setExportDateField(dateField);
+    setExportStartDate(startDate);
+    setExportEndDate(endDate);
+    setShowExportModal(true);
+  };
+
+  const handleConfirmExport = async () => {
+    const selectedOnly = exportScope === 'selected' && selectedItems.size > 0;
+    if (exportFormat === 'excel') {
+      await exportToExcel(selectedOnly, exportStartDate, exportEndDate, exportDateField);
+    } else {
+      await exportToCSV(selectedOnly, exportStartDate, exportEndDate, exportDateField);
+    }
+    setShowExportModal(false);
+  };
+
   // Export to Excel (.xlsx)
-  const exportToExcel = async (selectedOnly: boolean = false) => {
+  const exportToExcel = async (
+    selectedOnly: boolean = false,
+    expStart: string = startDate,
+    expEnd: string = endDate,
+    expDateField: 'paid_at' | 'submitted_at' = dateField
+  ) => {
     setIsExporting(true);
     try {
       let rawData: any[] = [];
       if (selectedOnly) {
         rawData = Array.from(selectedItems.values());
       } else {
-        rawData = await fetchMutationsExport(selectedMonth, searchTerm, paymentType, startDate, endDate);
+        rawData = await fetchMutationsExport(selectedMonth, searchTerm, paymentType, expStart, expEnd, expDateField);
       }
 
       if (rawData.length === 0) {
@@ -204,14 +237,19 @@ export function MutationTable() {
   };
 
   // Export to CSV
-  const exportToCSV = async (selectedOnly: boolean = false) => {
+  const exportToCSV = async (
+    selectedOnly: boolean = false,
+    expStart: string = startDate,
+    expEnd: string = endDate,
+    expDateField: 'paid_at' | 'submitted_at' = dateField
+  ) => {
     setIsExporting(true);
     try {
       let rawData: any[] = [];
       if (selectedOnly) {
         rawData = Array.from(selectedItems.values());
       } else {
-        rawData = await fetchMutationsExport(selectedMonth, searchTerm, paymentType, startDate, endDate);
+        rawData = await fetchMutationsExport(selectedMonth, searchTerm, paymentType, expStart, expEnd, expDateField);
       }
 
       if (rawData.length === 0) {
@@ -289,13 +327,21 @@ export function MutationTable() {
             <option value="ads">Ads Saja</option>
           </select>
           <div className="flex items-center gap-1.5 bg-white border border-slate-300 rounded-lg px-2 py-1">
-            <span className="text-[11px] text-slate-500 font-medium">Tgl:</span>
+            <select
+              value={dateField}
+              onChange={e => setDateField(e.target.value as 'paid_at' | 'submitted_at')}
+              className="text-[11px] text-slate-600 font-semibold outline-none bg-transparent pr-1 border-r border-slate-200"
+              title="Pilih dasar tanggal filter"
+            >
+              <option value="paid_at">Tgl Pelunasan</option>
+              <option value="submitted_at">Tgl Diajukan</option>
+            </select>
             <input
               type="date"
               value={startDate}
               onChange={e => setStartDate(e.target.value)}
               className="text-xs text-slate-700 outline-none bg-transparent"
-              title="Dari tanggal pelunasan"
+              title="Dari tanggal"
             />
             <span className="text-slate-400 text-xs">–</span>
             <input
@@ -303,11 +349,11 @@ export function MutationTable() {
               value={endDate}
               onChange={e => setEndDate(e.target.value)}
               className="text-xs text-slate-700 outline-none bg-transparent"
-              title="Sampai tanggal pelunasan"
+              title="Sampai tanggal"
             />
           </div>
           <button 
-            onClick={() => { setSelectedMonth('all'); setStartDate(''); setEndDate(''); setSearchTerm(''); setPaymentType('all'); clearSelection(); }}
+            onClick={() => { setSelectedMonth('all'); setDateField('paid_at'); setStartDate(''); setEndDate(''); setSearchTerm(''); setPaymentType('all'); clearSelection(); }}
             className="p-2 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors flex items-center gap-1.5 text-sm border border-transparent"
             title="Reset Filter"
           >
@@ -328,47 +374,25 @@ export function MutationTable() {
           </div>
 
           {/* Export Action Buttons */}
-          {selectedItems.size > 0 ? (
-            <div className="flex items-center gap-2">
-              <button 
-                onClick={() => exportToExcel(true)}
-                disabled={isExporting}
-                className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 text-white rounded-lg text-sm font-semibold hover:bg-emerald-700 transition-colors shadow-xs disabled:opacity-50"
-                title="Export tagihan yang dicentang ke file Excel"
-              >
-                {isExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />} 
-                Export Excel Terpilih ({selectedItems.size})
-              </button>
-              <button 
-                onClick={() => exportToCSV(true)}
-                disabled={isExporting}
-                className="flex items-center gap-1 px-2.5 py-2 border border-slate-300 text-slate-700 bg-white rounded-lg text-xs font-medium hover:bg-slate-50 transition-colors disabled:opacity-50"
-                title="Export tagihan yang dicentang ke CSV"
-              >
-                <Download className="w-3.5 h-3.5" /> CSV
-              </button>
-            </div>
-          ) : (
-            <div className="flex items-center gap-1.5">
-              <button 
-                onClick={() => exportToExcel(false)}
-                disabled={isExporting}
-                className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 text-white rounded-lg text-sm font-semibold hover:bg-emerald-700 transition-colors shadow-xs disabled:opacity-50"
-                title="Export seluruh mutasi sesuai filter ke file Excel"
-              >
-                {isExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />} 
-                Export Excel
-              </button>
-              <button 
-                onClick={() => exportToCSV(false)}
-                disabled={isExporting}
-                className="flex items-center gap-1.5 px-2.5 py-2 border border-slate-300 text-slate-700 bg-white rounded-lg text-xs font-medium hover:bg-slate-50 transition-colors disabled:opacity-50"
-                title="Export seluruh data mutasi ke CSV"
-              >
-                <Download className="w-3.5 h-3.5" /> CSV
-              </button>
-            </div>
-          )}
+          <div className="flex items-center gap-1.5">
+            <button 
+              onClick={() => openExportModal('excel')}
+              disabled={isExporting}
+              className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 text-white rounded-lg text-sm font-semibold hover:bg-emerald-700 transition-colors shadow-xs disabled:opacity-50"
+              title="Buka opsi export Excel"
+            >
+              {isExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />} 
+              {selectedItems.size > 0 ? `Export Excel (${selectedItems.size})` : 'Export Excel'}
+            </button>
+            <button 
+              onClick={() => openExportModal('csv')}
+              disabled={isExporting}
+              className="flex items-center gap-1.5 px-2.5 py-2 border border-slate-300 text-slate-700 bg-white rounded-lg text-xs font-medium hover:bg-slate-50 transition-colors disabled:opacity-50"
+              title="Buka opsi export CSV"
+            >
+              <Download className="w-3.5 h-3.5" /> CSV
+            </button>
+          </div>
         </div>
       </div>
 
@@ -604,6 +628,116 @@ export function MutationTable() {
         onClose={() => setPreviewModalData(null)}
         data={previewModalData}
       />
+
+      {/* Pop-up Modal Opsi Export Mutasi */}
+      {showExportModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+              <h3 className="font-bold text-slate-800 text-base">
+                Export Mutasi Pembayaran ({exportFormat === 'excel' ? 'Excel' : 'CSV'})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowExportModal(false)}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-sm">
+              {selectedItems.size > 0 && (
+                <div className="space-y-2">
+                  <div className="font-semibold text-slate-700 text-xs uppercase">Pilih Data yang Di-Export</div>
+                  <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-slate-200 cursor-pointer hover:bg-slate-50">
+                    <input
+                      type="radio"
+                      name="exportScope"
+                      checked={exportScope === 'selected'}
+                      onChange={() => setExportScope('selected')}
+                    />
+                    <div>
+                      <div className="font-semibold text-slate-800">Export Data Terpilih ({selectedItems.size} item)</div>
+                      <div className="text-xs text-slate-500">Hanya baris yang dicentang di tabel.</div>
+                    </div>
+                  </label>
+                  <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-slate-200 cursor-pointer hover:bg-slate-50">
+                    <input
+                      type="radio"
+                      name="exportScope"
+                      checked={exportScope === 'range'}
+                      onChange={() => setExportScope('range')}
+                    />
+                    <div>
+                      <div className="font-semibold text-slate-800">Export Berdasarkan Rentang Tanggal / Filter</div>
+                      <div className="text-xs text-slate-500">Semua data yang cocok dengan rentang tanggal di bawah.</div>
+                    </div>
+                  </label>
+                </div>
+              )}
+
+              {(selectedItems.size === 0 || exportScope === 'range') && (
+                <div className="space-y-3 bg-slate-50 p-3.5 rounded-lg border border-slate-200">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Dasar Rentang Tanggal</label>
+                    <select
+                      value={exportDateField}
+                      onChange={e => setExportDateField(e.target.value as 'paid_at' | 'submitted_at')}
+                      className="w-full p-2 border border-slate-300 rounded-lg text-sm bg-white outline-none focus:border-blue-500"
+                    >
+                      <option value="paid_at">Tanggal Pelunasan (paid_at)</option>
+                      <option value="submitted_at">Tanggal Pengajuan (submitted_at)</option>
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Dari Tanggal</label>
+                      <input
+                        type="date"
+                        value={exportStartDate}
+                        onChange={e => setExportStartDate(e.target.value)}
+                        className="w-full p-2 border border-slate-300 rounded-lg text-sm bg-white outline-none focus:border-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Sampai Tanggal</label>
+                      <input
+                        type="date"
+                        value={exportEndDate}
+                        onChange={e => setExportEndDate(e.target.value)}
+                        className="w-full p-2 border border-slate-300 rounded-lg text-sm bg-white outline-none focus:border-blue-500"
+                      />
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Kosongkan tanggal jika ingin mengekspor seluruh tanggal sesuai filter bulan/pencarian.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-100 bg-slate-50 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowExportModal(false)}
+                className="px-3.5 py-2 rounded-lg border border-slate-300 text-slate-700 text-sm font-medium hover:bg-slate-100"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmExport}
+                disabled={isExporting}
+                className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-50 flex items-center gap-1.5"
+              >
+                {isExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                Download {exportFormat === 'excel' ? 'Excel' : 'CSV'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
