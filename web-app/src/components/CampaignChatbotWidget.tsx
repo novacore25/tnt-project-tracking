@@ -341,6 +341,7 @@ export function CampaignChatbotWidget() {
       const decoder = new TextDecoder();
       let buf = "";
       let resolvedSessionId = activeSessionId;
+      let hasStreamError = false;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -365,6 +366,7 @@ export function CampaignChatbotWidget() {
               resolvedSessionId = ev.sessionId;
               setActiveSessionId(ev.sessionId);
             } else if (ev.type === "error") {
+              hasStreamError = true;
               setMessages((prev) =>
                 prev.map((m) =>
                   m.id === tempAiId ? { ...m, content: `Error: ${ev.error || "Gagal memproses"}` } : m
@@ -377,7 +379,7 @@ export function CampaignChatbotWidget() {
         }
       }
 
-      if (resolvedSessionId) {
+      if (resolvedSessionId && !hasStreamError) {
         await loadChatState(resolvedSessionId);
       }
     } catch (err: any) {

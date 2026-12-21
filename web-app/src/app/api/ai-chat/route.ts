@@ -164,6 +164,7 @@ export async function POST(req: NextRequest) {
           });
           sendEvent({ type: "done", sessionId: result.sessionId });
         } catch (err: any) {
+          console.error("[ai-chat] stream error:", err);
           sendEvent({ type: "error", error: err?.message || "Gagal memproses chat AI" });
         } finally {
           controller.close();

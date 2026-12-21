@@ -125,6 +125,9 @@ async function callChatRouter(
           if (payload === "[DONE]") break;
           try {
             const obj = JSON.parse(payload);
+            if (obj?.error) {
+              throw new Error(obj.error?.message || JSON.stringify(obj.error));
+            }
             const delta = obj?.choices?.[0]?.delta;
             if (delta?.content) {
               contentParts.push(delta.content);
@@ -903,7 +906,13 @@ ${sess?.context_summary ? `Ringkasan Konteks Obrolan Sebelumnya:\n${sess.context
           parsedArgs = {};
         }
         onStatus?.(`Mengambil data (${tc.function?.name})...`);
-        const toolResult = await executeChatTool(userId, userRole, tc.function?.name, parsedArgs);
+        let toolResult: any;
+        try {
+          toolResult = await executeChatTool(userId, userRole, tc.function?.name, parsedArgs);
+        } catch (toolErr: any) {
+          console.error(`[campaignChatbot] tool ${tc.function?.name} error:`, toolErr);
+          toolResult = { error: toolErr?.message || `Gagal menjalankan ${tc.function?.name}` };
+        }
         llmMessages.push({
           role: "tool",
           tool_call_id: tc.id,
