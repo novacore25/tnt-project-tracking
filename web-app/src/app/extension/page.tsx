@@ -266,13 +266,17 @@ export default function ExtensionPage() {
               Buka antrean nomor WA kreator satu per satu dengan tombol <strong>Next ▶</strong> tanpa scroll atau copas manual, otomatis cocokkan dengan <code>@username</code> &amp; histori campaign di DB TNT, tandai multi-campaign, dan sinkronkan 10 inbound + 10 outbound chat terbaru.
             </p>
           </div>
-          <div className="bg-white/10 border border-white/20 rounded-xl p-4 text-[13px] min-w-[240px]">
-            <div className="font-bold mb-1">Lokasi Folder Ekstensi:</div>
-            <code className="block bg-black/25 px-2.5 py-1.5 rounded text-[12px] text-emerald-100">
-              wa-extension/
-            </code>
-            <div className="text-emerald-100 text-[12px] mt-2">
-              Load via <strong>chrome://extensions</strong> ➔ Developer Mode ➔ Load Unpacked.
+          <div className="bg-white/10 border border-white/20 rounded-xl p-4 text-[13px] min-w-[260px] flex flex-col gap-3">
+            <a
+              href="/api/wa-extension/download"
+              download="tnt-wa-extension.zip"
+              className="inline-flex items-center justify-center gap-2 bg-white text-emerald-700 hover:bg-emerald-50 font-bold px-4 py-2.5 rounded-lg shadow transition-all text-[14px]"
+            >
+              <Download className="w-4 h-4" />
+              Download WA Extension (.zip)
+            </a>
+            <div className="text-emerald-100 text-[12px]">
+              Ekstrak ZIP, lalu buka <strong>chrome://extensions</strong> ➔ Developer Mode ➔ <strong>Load Unpacked</strong> folder <code>wa-extension/</code>.
             </div>
           </div>
         </div>
