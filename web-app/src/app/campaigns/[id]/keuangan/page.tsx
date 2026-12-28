@@ -112,8 +112,9 @@ function CampaignKeuanganContent() {
 
       const historyMap: Record<number, any[]> = {};
       data?.forEach(b => {
+        if (b.status === 'cancelled') return;
         b.payment_items?.forEach((item: any) => {
-          if (item.final_status !== 'rejected' && item.campaign_creator_id) {
+          if (item.final_status !== 'rejected' && item.final_status !== 'cancelled' && item.campaign_creator_id) {
             if (!historyMap[item.campaign_creator_id]) {
               historyMap[item.campaign_creator_id] = [];
             }
@@ -123,7 +124,8 @@ function CampaignKeuanganContent() {
               batch_id: b.id,
               batch_label: b.batch_label,
               batch_status: b.status,
-              date: b.created_at,
+              date: b.submitted_at || b.created_at,
+              submitted_by_name: b.submitter?.nama || '-',
               nominal: baseNominal + toNum(item.biaya_transfer || 0),
               payment_type: item.payment_type,
               status: item.final_status

@@ -910,9 +910,17 @@ export function BatchForm({
                         <div>
                           <label className="block text-xs font-medium text-slate-600 mb-1">Nominal Diajukan (Rp)</label>
                           <input type="number" className="w-full p-2 border border-slate-300 rounded text-sm outline-none focus:border-blue-500" value={f.nominal} onChange={e => handleChange(cc.id, 'nominal', e.target.value)} />
-                          {creatorHistory[cc.id] && creatorHistory[cc.id].length > 0 && (
-                            <p className="text-[10px] text-blue-700 mt-1 font-medium bg-blue-50 p-1 rounded border border-blue-100">ℹ️ Total masa lalu: Rp {Math.round(sumNum(creatorHistory[cc.id], (h: any) => h.nominal)).toLocaleString('id-ID')}</p>
-                          )}
+                          {creatorHistory[cc.id] && creatorHistory[cc.id].length > 0 && (() => {
+                            const hList = creatorHistory[cc.id];
+                            const paidAmt = Math.round(sumNum(hList.filter((h: any) => h.status === 'paid' || h.batch_status === 'paid'), (h: any) => h.nominal));
+                            const pendingAmt = Math.round(sumNum(hList.filter((h: any) => h.status !== 'paid' && h.batch_status !== 'paid' && h.status !== 'rejected' && h.status !== 'cancelled'), (h: any) => h.nominal));
+                            return (
+                              <p className="text-[10px] text-blue-700 mt-1 font-medium bg-blue-50 p-1.5 rounded border border-blue-100">
+                                ℹ️ Riwayat campaign ini: Lunas <strong>Rp {paidAmt.toLocaleString('id-ID')}</strong>
+                                {pendingAmt > 0 ? <> · Sedang diajukan: <strong className="text-amber-700">Rp {pendingAmt.toLocaleString('id-ID')}</strong></> : null}
+                              </p>
+                            );
+                          })()}
                         </div>
                         <div>
                           <label className="block text-xs font-medium text-slate-600 mb-1">Biaya Transfer (Opsional)</label>
@@ -1345,39 +1353,119 @@ export function BatchForm({
           </button>
         </div>
 
-        {showWarning && (
-          <div className="fixed inset-0 bg-slate-900/50 flex items-center justify-center z-50 p-4">
-            <div className="bg-white rounded-xl shadow-xl w-full max-w-lg overflow-hidden">
-              <div className="bg-orange-50 px-6 py-4 border-b border-orange-100">
-                <h3 className="font-bold text-orange-800 flex items-center gap-2">⚠️ Peringatan: Ada Riwayat Pembayaran</h3>
-              </div>
-              <div className="p-6 max-h-[60vh] overflow-y-auto">
-                <p className="text-sm text-slate-600 mb-4">Beberapa kreator yang Anda pilih sudah pernah diajukan pembayarannya sebelumnya. Pastikan Anda tidak salah input atau melakukan pembayaran ganda secara tidak sengaja.</p>
-                <ul className="space-y-3">
-                  {selectedCreators.map(cc => {
-                    const history = creatorHistory[cc.id] || [];
-                    if (history.length === 0) return null;
-                    const total = sumNum(history, (h: any) => h.nominal);
-                    return (
-                      <li key={cc.id} className="text-sm bg-slate-50 p-3 rounded border border-slate-200">
-                        <strong>@{cc.creators?.username}</strong> - Total dibayar sebelumnya: <span className="font-bold text-blue-600">Rp {total.toLocaleString()}</span>
-                        <div className="text-xs text-slate-500 mt-1">
-                          {history.map((h, i) => (
-                            <div key={i}>• {h.payment_type} (Rp {h.nominal.toLocaleString()}) - {h.batch_label}</div>
-                          ))}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-              <div className="bg-slate-50 p-4 border-t border-slate-200 flex justify-end gap-3">
-                <button onClick={() => setShowWarning(false)} className="btn btn-outline">Batal</button>
-                <button onClick={() => handleSave(pendingSubmitType!)} className="btn btn-primary bg-orange-600 hover:bg-orange-700 border-none text-white">Ya, Tetap Lanjutkan</button>
+        {showWarning && (() => {
+          const getStatusMeta = (batchStatus?: string, itemStatus?: string) => {
+            if (itemStatus === 'paid' || batchStatus === 'paid') {
+              return { label: 'Sudah Lunas (Dibayar)', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200', isActive: false };
+            }
+            if (batchStatus === 'rejected' || itemStatus === 'rejected') {
+              return { label: 'Ditolak', cls: 'bg-red-100 text-red-700 border-red-200', isActive: false };
+            }
+            if (batchStatus === 'cancelled' || itemStatus === 'cancelled') {
+              return { label: 'Dibatalkan', cls: 'bg-slate-100 text-slate-600 border-slate-200', isActive: false };
+            }
+            const map: Record<string, string> = {
+              draft: 'Draft (Belum Dikirim)',
+              pending_manager: 'Menunggu Approval Manager',
+              pending_executive_1: 'Menunggu Approval Executive 1',
+              pending_executive_2: 'Menunggu Approval Executive 2',
+              pending_finance: 'Menunggu Transfer Finance',
+            };
+            return {
+              label: map[batchStatus || ''] || `Sedang Diproses (${batchStatus || itemStatus || 'pending'})`,
+              cls: 'bg-amber-100 text-amber-800 border-amber-200',
+              isActive: true,
+            };
+          };
+
+          const hasBlockingActive = selectedCreators.some(cc =>
+            (creatorHistory[cc.id] || []).some((h: any) => getStatusMeta(h.batch_status, h.status).isActive)
+          );
+
+          return (
+            <div className="fixed inset-0 bg-slate-900/50 flex items-center justify-center z-50 p-4">
+              <div className="bg-white rounded-xl shadow-xl w-full max-w-xl overflow-hidden">
+                <div className="bg-orange-50 px-6 py-4 border-b border-orange-100">
+                  <h3 className="font-bold text-orange-800 flex items-center gap-2">⚠️ Peringatan: Ada Riwayat Pengajuan / Pembayaran</h3>
+                </div>
+                <div className="p-6 max-h-[60vh] overflow-y-auto space-y-4">
+                  <p className="text-sm text-slate-600">
+                    Kreator di bawah ini sudah memiliki catatan pengajuan atau pembayaran di <strong>campaign ini</strong>. Periksa detail status dan PIC pengajunya agar tidak terjadi pembayaran ganda:
+                  </p>
+                  {hasBlockingActive && (
+                    <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
+                      ⛔ <strong>Ada pengajuan aktif yang belum selesai diproses.</strong> Selesaikan atau batalkan terlebih dahulu pengajuan aktif tersebut sebelum mengajukan pembayaran baru untuk kreator yang sama.
+                    </div>
+                  )}
+                  <ul className="space-y-3">
+                    {selectedCreators.map(cc => {
+                      const history = creatorHistory[cc.id] || [];
+                      if (history.length === 0) return null;
+                      const paidTotal = sumNum(
+                        history.filter((h: any) => h.status === 'paid' || h.batch_status === 'paid'),
+                        (h: any) => h.nominal
+                      );
+                      const pendingTotal = sumNum(
+                        history.filter((h: any) => getStatusMeta(h.batch_status, h.status).isActive),
+                        (h: any) => h.nominal
+                      );
+                      return (
+                        <li key={cc.id} className="text-sm bg-slate-50 p-3.5 rounded-lg border border-slate-200 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <strong className="text-slate-900">@{cc.creators?.username}</strong>
+                            <div className="flex flex-wrap gap-2 text-xs">
+                              <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
+                                Lunas: Rp {Math.round(paidTotal).toLocaleString('id-ID')}
+                              </span>
+                              {pendingTotal > 0 && (
+                                <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+                                  Sedang Diajukan: Rp {Math.round(pendingTotal).toLocaleString('id-ID')}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="space-y-1.5">
+                            {history.map((h: any, i: number) => {
+                              const meta = getStatusMeta(h.batch_status, h.status);
+                              const tgl = h.date
+                                ? new Date(h.date).toLocaleString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+                                : '-';
+                              return (
+                                <div key={i} className="bg-white p-2 rounded border border-slate-200 text-xs text-slate-600 flex flex-col gap-1">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="font-semibold text-slate-800">
+                                      {h.payment_type} · Rp {Math.round(Number(h.nominal || 0)).toLocaleString('id-ID')}
+                                    </span>
+                                    <span className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${meta.cls}`}>
+                                      {meta.label}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-slate-500 flex flex-wrap gap-x-3 gap-y-0.5">
+                                    <span>Batch #{h.batch_id || '-'} ({h.batch_label || '-'})</span>
+                                    <span>Diajukan oleh: <strong className="text-slate-700">{h.submitted_by_name || '-'}</strong></span>
+                                    <span>Tgl: {tgl}</span>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+                <div className="bg-slate-50 p-4 border-t border-slate-200 flex justify-end gap-3">
+                  <button onClick={() => setShowWarning(false)} className="btn btn-outline">Tutup</button>
+                  {!hasBlockingActive && (
+                    <button onClick={() => handleSave(pendingSubmitType!)} className="btn btn-primary bg-orange-600 hover:bg-orange-700 border-none text-white">
+                      Ya, Tetap Lanjutkan
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
       </div>
     </div>
