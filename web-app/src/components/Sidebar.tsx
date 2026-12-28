@@ -19,7 +19,7 @@ const navItems = [
   { name: 'Input Penjualan', href: '/input-penjualan', icon: Receipt, activePhase: true },
   { name: 'Ads Report', href: '/ads-report', icon: FolderKanban, activePhase: true },
   { name: 'Migrasi Data', href: '/import-data', icon: FolderKanban, activePhase: true },
-  { name: 'Unduh Ekstensi', href: '/extension', icon: Puzzle, activePhase: true },
+  { name: 'Kumpulan Ekstensi', href: '/extension', icon: Puzzle, activePhase: true },
   { name: 'Pengaturan', href: '/settings', icon: Settings, activePhase: true },
 ];
 

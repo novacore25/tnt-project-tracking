@@ -9,6 +9,7 @@ export async function proxy(request: NextRequest) {
     pathname.startsWith('/ext-login') ||
     pathname.startsWith('/api/auth') ||
     pathname.startsWith('/api/wa-extension') ||
+    pathname.startsWith('/api/extension-download') ||
     pathname.startsWith('/api/orders-export') ||
     pathname.startsWith('/auth') ||
     pathname.startsWith('/portal');
