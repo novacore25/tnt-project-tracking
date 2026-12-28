@@ -12,7 +12,7 @@
   let chatListFocusMode = localStorage.getItem('tnt_wa_chatlist_focus') === '1';
   let campaignsInitRequested = false;
   let inpageUiEnabled = true;
-  const inpageContextCache = {};
+  let inpageContextCache = {};
   const inpagePendingPhones = new Set();
 
   const INPAGE_STATUS_LABELS = {
@@ -1523,7 +1523,7 @@
     clearTimeout(chatListTimer);
     chatListTimer = setTimeout(() => {
       decorateChatListBadges();
-    }, 1200);
+    }, 400);
   }
 
   const domObserver = new MutationObserver(() => {
