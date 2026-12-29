@@ -56,6 +56,8 @@ export interface WaDbCampaignItem {
   videos_count: number;
   pic_assist: string | null;
   sample_progress: string | null;
+  creator_id?: number;
+  creator_username?: string;
 }
 
 export interface WaTagItem {
@@ -90,16 +92,19 @@ export interface WaMessageItem {
   synced_by_name: string | null;
 }
 
+export interface WaCreatorSummary {
+  id: number;
+  username: string;
+  display_name: string | null;
+  nama_asli: string | null;
+  avatar_url: string | null;
+  matched_phones: string[];
+}
+
 export interface CreatorPhoneContext {
   phone_normalized: string;
-  creator: {
-    id: number;
-    username: string;
-    display_name: string | null;
-    nama_asli: string | null;
-    avatar_url: string | null;
-    matched_phones: string[];
-  } | null;
+  creator: WaCreatorSummary | null;
+  creators: WaCreatorSummary[];
   staging: {
     id: number;
     username: string;
@@ -123,19 +128,9 @@ export interface CreatorPhoneContext {
  * Mencari creator_id berdasarkan daftar nomor WA kreator (HANYA creator_contacts & creators.no_whatsapp).
  * Sengaja mengecualikan nomor_wa_dealing dan creator_pic_contacts karena itu nomor WA admin/PIC dealing.
  */
-async function resolveCreatorsByPhones(normalizedPhones: string[]) {
+async function resolveAllCreatorsByPhones(normalizedPhones: string[]): Promise<Map<string, WaCreatorSummary[]>> {
   if (normalizedPhones.length === 0) {
-    return new Map<
-      string,
-      {
-        id: number;
-        username: string;
-        display_name: string | null;
-        nama_asli: string | null;
-        avatar_url: string | null;
-        matched_phones: string[];
-      }
-    >();
+    return new Map<string, WaCreatorSummary[]>();
   }
 
   const normContactExpr = sqlNormalizePhoneExpr(sql.raw('cc_num.nomor'));
@@ -180,37 +175,39 @@ async function resolveCreatorsByPhones(normalizedPhones: string[]) {
     `)
   );
 
-  const phoneToCreator = new Map<
-    string,
-    {
-      id: number;
-      username: string;
-      display_name: string | null;
-      nama_asli: string | null;
-      avatar_url: string | null;
-      matched_phones: string[];
-    }
-  >();
+  const phoneToCreators = new Map<string, WaCreatorSummary[]>();
 
   for (const r of rows) {
     const phone = r.matched_phone;
     if (!phone) continue;
-    const existing = phoneToCreator.get(phone);
+    const list = phoneToCreators.get(phone) ?? [];
+    const cid = Number(r.creator_id);
+    const existing = list.find((c) => c.id === cid);
     if (!existing) {
-      phoneToCreator.set(phone, {
-        id: Number(r.creator_id),
+      list.push({
+        id: cid,
         username: r.username,
         display_name: r.display_name,
         nama_asli: r.nama_asli,
         avatar_url: r.avatar_url,
         matched_phones: r.raw_phone ? [r.raw_phone] : [],
       });
+      phoneToCreators.set(phone, list);
     } else if (r.raw_phone && !existing.matched_phones.includes(r.raw_phone)) {
       existing.matched_phones.push(r.raw_phone);
     }
   }
 
-  return phoneToCreator;
+  return phoneToCreators;
+}
+
+async function resolveCreatorsByPhones(normalizedPhones: string[]): Promise<Map<string, WaCreatorSummary>> {
+  const all = await resolveAllCreatorsByPhones(normalizedPhones);
+  const single = new Map<string, WaCreatorSummary>();
+  for (const [phone, list] of all.entries()) {
+    if (list.length > 0) single.set(phone, list[0]);
+  }
+  return single;
 }
 
 /**
@@ -234,6 +231,7 @@ export async function lookupCreatorContextByPhones(
     result[phone] = {
       phone_normalized: phone,
       creator: null,
+      creators: [],
       staging: null,
       dbCampaigns: [],
       waTags: [],
@@ -244,20 +242,25 @@ export async function lookupCreatorContextByPhones(
     };
   }
 
-  // 1. Cocokkan ke creators & creator_contacts
-  const phoneToCreator = await resolveCreatorsByPhones(normalizedPhones);
-  const matchedCreatorIds = Array.from(
-    new Set(Array.from(phoneToCreator.values()).map((c) => c.id))
-  );
+  // 1. Cocokkan ke creators & creator_contacts (dukung multi-akun per 1 nomor WA)
+  const phoneToCreators = await resolveAllCreatorsByPhones(normalizedPhones);
+  const creatorUsernameById = new Map<number, string>();
+  const matchedCreatorIdsSet = new Set<number>();
 
-  for (const [phone, creator] of phoneToCreator.entries()) {
+  for (const [phone, creatorsList] of phoneToCreators.entries()) {
     if (result[phone]) {
-      result[phone].creator = creator;
+      result[phone].creators = creatorsList;
+      result[phone].creator = creatorsList[0] ?? null;
+    }
+    for (const c of creatorsList) {
+      matchedCreatorIdsSet.add(c.id);
+      creatorUsernameById.set(c.id, c.username);
     }
   }
+  const matchedCreatorIds = Array.from(matchedCreatorIdsSet);
 
   // 2. Fallback cek creator_staging untuk nomor yang belum ada di creators
-  const unmatchedPhones = normalizedPhones.filter((p) => !phoneToCreator.has(p));
+  const unmatchedPhones = normalizedPhones.filter((p) => !phoneToCreators.has(p));
   if (unmatchedPhones.length > 0) {
     const normStagingExpr = sqlNormalizePhoneExpr(sql.raw('cs.no_whatsapp'));
     const stagingRows = asRows<{
@@ -350,14 +353,21 @@ export async function lookupCreatorContextByPhones(
         videos_count: Number(row.videos_count || 0),
         pic_assist: row.pic_assist,
         sample_progress: row.sample_progress,
+        creator_id: cid,
+        creator_username: creatorUsernameById.get(cid) || undefined,
       });
       campaignsByCreatorId.set(cid, arr);
     }
 
     for (const phone of normalizedPhones) {
-      const cr = result[phone].creator;
-      if (cr) {
-        result[phone].dbCampaigns = campaignsByCreatorId.get(cr.id) ?? [];
+      const creatorsList = result[phone].creators;
+      if (creatorsList.length > 0) {
+        const merged: WaDbCampaignItem[] = [];
+        for (const cr of creatorsList) {
+          const list = campaignsByCreatorId.get(cr.id) ?? [];
+          merged.push(...list);
+        }
+        result[phone].dbCampaigns = merged;
       }
     }
   }

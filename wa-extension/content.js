@@ -473,14 +473,19 @@
     if (isLoading) {
       identityHtml = `<span class="tnt-pill tnt-pill-new">Memuat DB TNT (+${escapeHtml(phone)})...</span>`;
     } else if (ctx?.creator) {
-      const cr = ctx.creator;
+      const creatorsList = Array.isArray(ctx.creators) && ctx.creators.length > 0 ? ctx.creators : [ctx.creator];
+      const cr = creatorsList[0];
       const initials = (cr.display_name || cr.username || 'K').slice(0, 2).toUpperCase();
       avatarHtml = cr.avatar_url
         ? `<span class="tnt-avatar"><img src="${escapeHtml(cr.avatar_url)}" alt="" /></span>`
         : `<span class="tnt-avatar">${escapeHtml(initials)}</span>`;
-      const url = `${inpageBaseUrl}/creator-pool/${cr.id}`;
-      const displayLabel = cr.display_name ? ` (${cr.display_name})` : '';
-      identityHtml = `<a class="tnt-pill tnt-pill-user" href="${escapeHtml(url)}" target="_blank">@${escapeHtml(cr.username)}${escapeHtml(displayLabel)} ↗</a>`;
+      identityHtml = creatorsList
+        .map((acc) => {
+          const url = `${inpageBaseUrl}/creator-pool/${acc.id}`;
+          const displayLabel = creatorsList.length === 1 && acc.display_name ? ` (${acc.display_name})` : '';
+          return `<a class="tnt-pill tnt-pill-user" href="${escapeHtml(url)}" target="_blank">@${escapeHtml(acc.username)}${escapeHtml(displayLabel)} ↗</a>`;
+        })
+        .join('');
     } else if (ctx?.staging) {
       identityHtml = `<span class="tnt-pill tnt-pill-user">@${escapeHtml(ctx.staging.username)} (Staging)</span>`;
     } else {
@@ -521,12 +526,14 @@
       });
     const otherCamps = allCamps.filter((c) => c.approval !== 'approved');
 
+    const hasMultiCreators = Array.isArray(ctx?.creators) && ctx.creators.length > 1;
     const campCardsHtml = approvedCamps
       .map((c) => {
         const target = Math.max(Number(c.qty_vt || 0), 2);
         const count = Number(c.videos_count || 0);
         const pct = Math.min(100, Math.round((count / target) * 100));
         const isDone = count >= target;
+        const unameMeta = hasMultiCreators && c.creator_username ? `@${c.creator_username}` : '';
         return `
           <div class="tnt-camp-card ${isDone ? 'done' : ''}">
             <div class="tnt-camp-card-top">
@@ -534,7 +541,7 @@
               <span class="tnt-camp-vt">${count}/${target} VT</span>
             </div>
             <div class="tnt-prog-track"><div class="tnt-prog-fill" style="width:${pct}%"></div></div>
-            ${c.sample_progress ? `<div class="tnt-camp-meta"><span>${escapeHtml(c.sample_progress)}</span></div>` : ''}
+            ${unameMeta || c.sample_progress ? `<div class="tnt-camp-meta">${unameMeta ? `<span>${escapeHtml(unameMeta)}</span>` : ''}${c.sample_progress ? `<span>${escapeHtml(c.sample_progress)}</span>` : ''}</div>` : ''}
           </div>
         `;
       })
@@ -543,7 +550,8 @@
     const otherCampsHtml = otherCamps
       .map((c) => {
         const st = (c.approval || 'pending').toLowerCase();
-        return `<span class="tnt-mini-status ${escapeHtml(st)}">${escapeHtml(c.campaign_nama)} • ${escapeHtml(st)}</span>`;
+        const uTag = hasMultiCreators && c.creator_username ? ` (@${c.creator_username})` : '';
+        return `<span class="tnt-mini-status ${escapeHtml(st)}">${escapeHtml(c.campaign_nama)}${escapeHtml(uTag)} • ${escapeHtml(st)}</span>`;
       })
       .join('');
 
@@ -1382,10 +1390,26 @@
     });
     await sleep(500);
 
-    // Cari input pencarian di dalam panel Obrolan Baru
-    const inputEl =
-      document.querySelector('#app div[role="textbox"][contenteditable="true"]') ||
-      findSearchInput();
+    // Cari input pencarian di dalam panel Obrolan Baru (WAJIB di luar #main & footer agar tidak nyasar ke kolom chat!)
+    const findDrawerSearchInput = () => {
+      const boxes = Array.from(
+        document.querySelectorAll('#app div[role="textbox"][contenteditable="true"], #app input[type="text"]')
+      );
+      for (const el of boxes) {
+        if (el.closest('#main') || el.closest('footer')) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 40 && rect.height > 10) return el;
+      }
+      return null;
+    };
+
+    let inputEl = null;
+    const waitInputDeadline = Date.now() + 1500;
+    while (Date.now() < waitInputDeadline) {
+      inputEl = findDrawerSearchInput();
+      if (inputEl) break;
+      await sleep(150);
+    }
     if (!inputEl) {
       closeNewChatDrawer();
       return { supported: false };

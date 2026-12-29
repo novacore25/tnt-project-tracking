@@ -385,8 +385,8 @@ function renderActiveContext() {
   if (!phone) {
     dbBox.innerHTML = '<div class="empty-state small">Pilih nomor atau buka chat untuk mencocokkan ke Database TNT.</div>';
   } else if (ctx?.creator) {
-    const cr = ctx.creator;
-    const profileUrl = `${state.config.baseUrl}/creator-pool/${cr.id}`;
+    const creatorsList = Array.isArray(ctx.creators) && ctx.creators.length > 0 ? ctx.creators : [ctx.creator];
+    const hasMulti = creatorsList.length > 1;
     const campaignsHtml =
       ctx.dbCampaigns && ctx.dbCampaigns.length > 0
         ? ctx.dbCampaigns
@@ -398,7 +398,7 @@ function renderActiveContext() {
               <span class="approval-badge ${escapeHtml(c.approval)}">${escapeHtml(c.approval)}</span>
             </div>
             <div class="db-chip-meta">
-              ${c.brand_nama ? `${escapeHtml(c.brand_nama)} • ` : ''}VT: ${c.videos_count}/${c.qty_vt}
+              ${hasMulti && c.creator_username ? `<strong>@${escapeHtml(c.creator_username)}</strong> • ` : ''}${c.brand_nama ? `${escapeHtml(c.brand_nama)} • ` : ''}VT: ${c.videos_count}/${c.qty_vt}
               ${c.sample_progress ? ` • Sampel: ${escapeHtml(c.sample_progress)}` : ''}
             </div>
           </div>`
@@ -406,15 +406,24 @@ function renderActiveContext() {
             .join('')
         : '<div class="empty-state small">Terdaftar di Creator Pool, belum masuk listing campaign.</div>';
 
+    const creatorsHeaderHtml = creatorsList
+      .map((cr) => {
+        const profileUrl = `${state.config.baseUrl}/creator-pool/${cr.id}`;
+        return `
+          <div class="creator-header-row" style="margin-bottom:4px;">
+            <div class="creator-name-block">
+              <div class="creator-username">@${escapeHtml(cr.username)}</div>
+              <div class="creator-display">${escapeHtml(cr.display_name || cr.nama_asli || 'Tanpa nama tampil')}</div>
+            </div>
+            <a href="${escapeHtml(profileUrl)}" target="_blank" class="link-btn">Profil TNT ↗</a>
+          </div>
+        `;
+      })
+      .join('');
+
     dbBox.innerHTML = `
-      <div class="creator-header-row">
-        <div class="creator-name-block">
-          <div class="creator-username">@${escapeHtml(cr.username)}</div>
-          <div class="creator-display">${escapeHtml(cr.display_name || cr.nama_asli || 'Tanpa nama tampil')}</div>
-        </div>
-        <a href="${escapeHtml(profileUrl)}" target="_blank" class="link-btn">Profil TNT ↗</a>
-      </div>
-      <div class="db-campaigns-title">Pernah Ikut Campaign (DB TNT)</div>
+      ${creatorsHeaderHtml}
+      <div class="db-campaigns-title">Pernah Ikut Campaign (DB TNT)${hasMulti ? ` (${creatorsList.length} Akun di Nomor Ini)` : ''}</div>
       <div class="db-campaign-chips">${campaignsHtml}</div>
     `;
   } else if (ctx?.staging) {
