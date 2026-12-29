@@ -152,17 +152,45 @@ function escapeHtml(str) {
 
 const EXT_BUILD_DATE = '29 Des 2026';
 
+function compareSemver(a, b) {
+  const pa = String(a || '0.0.0').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '0.0.0').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) < (pb[i] || 0)) return -1;
+    if ((pa[i] || 0) > (pb[i] || 0)) return 1;
+  }
+  return 0;
+}
+
 function renderConnectionBanner() {
   const dot = el('connDot');
   const userText = el('connUserText');
   const targetBadge = el('connTargetBadge');
   const waBadge = el('connWaBadge');
   const versionBadge = el('connVersionBadge');
+  const updateNotice = el('bannerUpdateNotice');
+  const quickWaBar = el('quickWaLabelBar');
   const loginRow = el('bannerLoginRow');
 
+  const localVer = chrome?.runtime?.getManifest?.()?.version || '1.5.0';
+  const latestVer = state.latestExtensionVersion || null;
+  const isOutdated = Boolean(latestVer && compareSemver(localVer, latestVer) < 0);
+
   if (versionBadge) {
-    const ver = chrome?.runtime?.getManifest?.()?.version || '1.4.8';
-    versionBadge.textContent = `v${ver} • ${EXT_BUILD_DATE}`;
+    versionBadge.textContent = `v${localVer} • ${EXT_BUILD_DATE}`;
+    versionBadge.classList.toggle('outdated', isOutdated);
+  }
+  if (updateNotice) {
+    if (isOutdated) {
+      updateNotice.textContent = `⚠️ Update baru v${latestVer} tersedia! Klik UPDATE-EXT.bat lalu Reload ekstensi di chrome://extensions.`;
+      updateNotice.classList.remove('hidden');
+    } else {
+      updateNotice.classList.add('hidden');
+    }
+  }
+  if (quickWaBar) {
+    const needsWaLabel = Boolean(state.connectedUser && !state.config.waAccountLabel);
+    quickWaBar.classList.toggle('hidden', !needsWaLabel);
   }
 
   const user = state.connectedUser || state.config.cachedUser;
@@ -787,6 +815,8 @@ async function verifyConnection() {
     state.connectedUser = res.user;
     state.campaigns = res.campaigns || [];
     state.queueCampaigns = res.queueCampaigns || [];
+    state.latestExtensionVersion = res.latestExtensionVersion || null;
+    state.latestReleaseDate = res.latestReleaseDate || null;
     renderConnectionBanner();
     populateCampaignSelects();
     return { success: true };
@@ -896,6 +926,9 @@ function applyAuthSuccess(data, picToken) {
   state.connectedUser = data.user;
   state.campaigns = data.campaigns || [];
   state.queueCampaigns = data.queueCampaigns || [];
+  if (data.latestExtensionVersion) {
+    state.latestExtensionVersion = data.latestExtensionVersion;
+  }
   if (picToken) {
     state.config.picToken = picToken;
     const inp = el('inputPicToken');
@@ -1912,8 +1945,25 @@ el('btnNext').addEventListener('click', () => {
   if (state.queueIndex < state.queue.length - 1) openQueueIndex(state.queueIndex + 1);
 });
 
+el('btnSaveQuickWaLabel')?.addEventListener('click', async () => {
+  const val = (el('inputQuickWaLabel')?.value || '').trim();
+  if (!val) return;
+  await sendBg({ type: 'SAVE_CONFIG', waAccountLabel: val });
+  state.config.waAccountLabel = val;
+  if (el('inputWaAccount')) el('inputWaAccount').value = val;
+  renderConnectionBanner();
+});
+
 el('btnCheckQueue').addEventListener('click', async () => {
   if (state.queue.length === 0) return;
+  if (
+    state.queue.length > 30 &&
+    !window.confirm(
+      `Cek status chat WA untuk ${state.queue.length} nomor? Proses ini akan memindai kotak pencarian WA Web satu per satu.`
+    )
+  ) {
+    return;
+  }
   el('checkProgressRow').classList.remove('hidden');
   el('checkProgressText').textContent = `Mengecek 0 / ${state.queue.length}...`;
   await sendBg({

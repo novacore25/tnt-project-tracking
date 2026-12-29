@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TNT Affiliate Orders Auto-Exporter",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Otomatis export & download semua kombinasi Order Status x Content Type di TikTok Partner Center Earnings (skip 0 orders).",
   "permissions": [
     "storage",

@@ -618,7 +618,10 @@ export async function addPaymentItem(batchId: number, itemData: any) {
     // 1. Cegah jika kreator masih memiliki pengajuan aktif di batch lain yang belum selesai (pending)
     if (pendingItems.length > 0) {
       const activeBatch = pendingItems[0].batch_label;
-      throw new Error(`Kreator ini masih memiliki pengajuan aktif di batch "${activeBatch}". Tunggu hingga selesai diproses sebelum mengajukan pembayaran berikutnya.`);
+      return {
+        success: false,
+        error: `Kreator ini masih memiliki pengajuan aktif di batch "${activeBatch}". Tunggu hingga selesai diproses sebelum mengajukan pembayaran berikutnya.`,
+      };
     }
 
     // 2. Logika Termin Berpasangan (Pairing Logic):
@@ -629,13 +632,19 @@ export async function addPaymentItem(batchId: number, itemData: any) {
     // Jika masih ada termin DP 50% Awal yang belum dilunasi, pembayaran berikutnya WAJIB 50% Akhir
     if (count50Awal > count50Akhir) {
       if (reqType !== '50_akhir') {
-        throw new Error(`Kreator ini memiliki termin DP 50% Awal yang belum dilunasi. Pengajuan berikutnya harus berupa Pelunasan 50% Akhir.`);
+        return {
+          success: false,
+          error: `Kreator ini memiliki termin DP 50% Awal yang belum dilunasi. Pengajuan berikutnya harus berupa Pelunasan 50% Akhir.`,
+        };
       }
     }
 
     // Jika seluruh termin sebelumnya sudah lunas/seimbang, tidak boleh memilih 50% Akhir tanpa adanya DP 50% Awal
     if (count50Awal === count50Akhir && reqType === '50_akhir') {
-      throw new Error(`Tidak dapat memilih Pelunasan 50% Akhir karena tidak ada termin DP 50% Awal yang menggantung untuk kreator ini.`);
+      return {
+        success: false,
+        error: `Tidak dapat memilih Pelunasan 50% Akhir karena tidak ada termin DP 50% Awal yang menggantung untuk kreator ini.`,
+      };
     }
   }
 
@@ -723,6 +732,8 @@ export async function addPaymentItem(batchId: number, itemData: any) {
       console.warn('Silent fallback for creator metadata update:', e);
     }
   }
+
+  return { success: true };
 }
 
 export async function updatePaymentItem(itemId: number, itemData: any) {

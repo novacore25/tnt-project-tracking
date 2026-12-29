@@ -51,6 +51,8 @@ export async function GET(request: Request) {
     return NextResponse.json({
       success: true,
       authMethod,
+      latestExtensionVersion: '1.5.0',
+      latestReleaseDate: '29 Des 2026',
       user: {
         id: profile.id,
         nama: profile.nama,

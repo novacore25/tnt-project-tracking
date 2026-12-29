@@ -1072,6 +1072,67 @@ textarea {
   border: 1px solid rgba(251, 191, 36, 0.35);
   font-weight: 700;
 }
+.meta-ver.outdated {
+  background: rgba(239, 68, 68, 0.25);
+  color: #fecaca;
+  border-color: rgba(248, 113, 113, 0.6);
+}
+.banner-update-notice {
+  margin-top: 7px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(245, 158, 11, 0.22);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  color: #fef3c7;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.quick-wa-bar {
+  margin-top: 7px;
+  display: flex;
+  gap: 5px;
+}
+.quick-wa-bar input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: rgba(15, 23, 42, 0.7);
+  color: #f8fafc;
+  font-size: 11px;
+  outline: none;
+}
+.quick-wa-bar input::placeholder {
+  color: #94a3b8;
+}
+.quick-wa-bar button {
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid #34d399;
+  background: #10b981;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.adv-filter-box {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 6px 8px;
+  background: #f8fafc;
+}
+.adv-filter-summary {
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+  cursor: pointer;
+  user-select: none;
+}
+.mt-6 {
+  margin-top: 6px;
+}
 .mini-excel-wrap {
   margin-top: 6px;
   max-height: 165px;

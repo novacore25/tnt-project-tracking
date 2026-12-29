@@ -74,7 +74,7 @@ export function BatchFormAds({ campaignId, onCancel, onSuccess }: { campaignId: 
       const batchId = await createPaymentBatch(campaignId, batchLabel);
       
       // 2. Add Item with payment_type = 'ads' and no campaign_creator_id
-      await addPaymentItem(batchId, {
+      const res = await addPaymentItem(batchId, {
         campaign_creator_id: null,
         payment_type: 'ads',
         nominal: formData.nominal,
@@ -83,6 +83,10 @@ export function BatchFormAds({ campaignId, onCancel, onSuccess }: { campaignId: 
         nama_penerima: formData.nama_penerima,
         notes: formData.notes
       });
+      if (res && res.success === false) {
+        alert(`Pengajuan Top Up Ads ditolak:\n\n${res.error || 'Gagal menyimpan item.'}`);
+        return;
+      }
       
       // 3. Submit if requested
       if (submitToManager) {

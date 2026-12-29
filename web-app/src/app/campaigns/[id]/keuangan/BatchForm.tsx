@@ -555,12 +555,16 @@ export function BatchForm({
       
       // 2. Add Creator Items
       for (const cc of selectedCreators) {
-        await addPaymentItem(batchId, forms[cc.id]);
+        const res = await addPaymentItem(batchId, forms[cc.id]);
+        if (res && res.success === false) {
+          alert(`Pengajuan @${cc.creators?.username || 'kreator'} ditolak:\n\n${res.error || 'Gagal menyimpan item pembayaran.'}`);
+          return;
+        }
       }
 
       // 3. Add Operational Items
       for (const op of operationalItems) {
-        await addPaymentItem(batchId, {
+        const res = await addPaymentItem(batchId, {
           campaign_creator_id: null,
           payment_type: op.payment_type,
           nominal: op.nominal,
@@ -569,6 +573,10 @@ export function BatchForm({
           nama_penerima: op.nama_penerima,
           notes_dari_pic: op.notes_dari_pic
         });
+        if (res && res.success === false) {
+          alert(`Item operasional ditolak:\n\n${res.error || 'Gagal menyimpan item operasional.'}`);
+          return;
+        }
       }
       
       // 4. Submit if requested

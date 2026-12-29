@@ -25,8 +25,13 @@
       <div class="conn-meta-row" id="connMetaRow">
         <span class="meta-pill meta-db" id="connTargetBadge">TNT DB (campaign.tntkreatif.com)</span>
         <span class="meta-pill meta-wa" id="connWaBadge">WA: Belum Diisi</span>
-        <span class="meta-pill meta-ver" id="connVersionBadge" title="Versi & tanggal rilis ekstensi terpasang">v1.4.8 • 29 Des 2026</span>
+        <span class="meta-pill meta-ver" id="connVersionBadge" title="Versi & tanggal rilis ekstensi terpasang">v1.5.0 • 29 Des 2026</span>
         <button class="meta-pill meta-toggle on" id="btnToggleInpageUi" title="Tampilkan atau sembunyikan UI ekstensi di dalam WA Web">UI WA: ON</button>
+      </div>
+      <div class="banner-update-notice hidden" id="bannerUpdateNotice"></div>
+      <div class="quick-wa-bar hidden" id="quickWaLabelBar">
+        <input type="text" id="inputQuickWaLabel" placeholder="Isi Label WA Profil Ini (mis. WA Kantor 1)..." />
+        <button type="button" id="btnSaveQuickWaLabel">Simpan</button>
       </div>
       <div class="banner-login-row hidden" id="bannerLoginRow">
         <button class="btn-google-login" id="btnGoogleLoginBanner">🔐 Login Google</button>
@@ -135,51 +140,54 @@
           <select id="selectQueueCampaign">
             <option value="">-- Pilih Campaign TNT --</option>
           </select>
-          <div class="btn-row">
-            <select id="selectQueueApproval" class="flex-1">
-              <option value="all">Semua Approval</option>
-              <option value="approved">Approved Saja</option>
-              <option value="pending">Pending Saja</option>
-            </select>
-            <select id="selectQueueVtFilter" class="flex-1">
-              <option value="incomplete">Belum Lengkap (&lt; Target VT)</option>
-              <option value="0">0 VT Saja</option>
-              <option value="1">1 VT Saja (Kurang 1)</option>
-              <option value="all">Semua Progres VT</option>
-            </select>
-          </div>
-          <div class="btn-row">
-            <select id="selectQueueClaimMode" class="flex-1">
-              <option value="all">Semua Antrean</option>
-              <option value="unclaimed">Belum Diambil PIC</option>
-              <option value="mine">Antrean Saya (Terkunci)</option>
-            </select>
-            <select id="selectQueueCooldown" class="flex-1">
-              <option value="0">Semua Waktu</option>
-              <option value="24">Lewati Chat &lt; 24 Jam</option>
-              <option value="48">Lewati Chat &lt; 48 Jam</option>
-            </select>
-          </div>
-          <div class="btn-row">
-            <select id="selectQueueTagStatus" class="flex-1">
-              <option value="all">Semua Status Tag WA</option>
-              <option value="untagged">Belum Ada Tag WA</option>
-              <option value="ditawari">Ditawari</option>
-              <option value="mau_pending_listing">Mau / Pending Listing</option>
-              <option value="follow_up_va">Follow Up VA / Checkout</option>
-              <option value="follow_up_alamat">Follow Up Alamat</option>
-              <option value="follow_up_sampel">Follow Up Sampel / Resi</option>
-              <option value="follow_up_vt">Follow Up 2 VT</option>
-              <option value="follow_up_pembayaran">Follow Up Pembayaran</option>
-              <option value="overdue">Overdue / Kendala</option>
-              <option value="selesai">Selesai</option>
-              <option value="tidak_berminat">Tidak Berminat / Ghosting</option>
-            </select>
-          </div>
-          <label class="chk-inline">
-            <input type="checkbox" id="chkQueueNeedsReply" />
-            <span>Hanya Perlu Balas (Chat Kreator Terakhir)</span>
-          </label>
+          <select id="selectQueueVtFilter">
+            <option value="incomplete">Belum Lengkap (&lt; Target VT)</option>
+            <option value="0">0 VT Saja</option>
+            <option value="1">1 VT Saja (Kurang 1)</option>
+            <option value="all">Semua Progres VT</option>
+          </select>
+          <details class="adv-filter-box" id="advCampaignFilters">
+            <summary class="adv-filter-summary">⚙️ Filter Lanjutan (Approval, Antrean, Tag WA, Cooldown)</summary>
+            <div class="form-stack mt-6">
+              <div class="btn-row">
+                <select id="selectQueueApproval" class="flex-1">
+                  <option value="all">Semua Approval</option>
+                  <option value="approved">Approved Saja</option>
+                  <option value="pending">Pending Saja</option>
+                </select>
+                <select id="selectQueueClaimMode" class="flex-1">
+                  <option value="all">Semua Antrean</option>
+                  <option value="unclaimed">Belum Diambil PIC</option>
+                  <option value="mine">Antrean Saya (Terkunci)</option>
+                </select>
+              </div>
+              <div class="btn-row">
+                <select id="selectQueueCooldown" class="flex-1">
+                  <option value="0">Semua Waktu</option>
+                  <option value="24">Lewati Chat &lt; 24 Jam</option>
+                  <option value="48">Lewati Chat &lt; 48 Jam</option>
+                </select>
+                <select id="selectQueueTagStatus" class="flex-1">
+                  <option value="all">Semua Status Tag WA</option>
+                  <option value="untagged">Belum Ada Tag WA</option>
+                  <option value="ditawari">Ditawari</option>
+                  <option value="mau_pending_listing">Mau / Pending Listing</option>
+                  <option value="follow_up_va">Follow Up VA / Checkout</option>
+                  <option value="follow_up_alamat">Follow Up Alamat</option>
+                  <option value="follow_up_sampel">Follow Up Sampel / Resi</option>
+                  <option value="follow_up_vt">Follow Up 2 VT</option>
+                  <option value="follow_up_pembayaran">Follow Up Pembayaran</option>
+                  <option value="overdue">Overdue / Kendala</option>
+                  <option value="selesai">Selesai</option>
+                  <option value="tidak_berminat">Tidak Berminat / Ghosting</option>
+                </select>
+              </div>
+              <label class="chk-inline">
+                <input type="checkbox" id="chkQueueNeedsReply" />
+                <span>Hanya Perlu Balas (Chat Kreator Terakhir)</span>
+              </label>
+            </div>
+          </details>
           <div class="btn-row">
             <button class="btn btn-primary flex-1" id="btnLoadCampaignQueue">Tarik List</button>
             <button class="btn btn-outline" id="btnClaimBatch" title="Kunci 20 antrean teratas untuk Anda selama 4 jam">🔒 Ambil 20</button>
@@ -192,7 +200,7 @@
       <div class="nav-controls mt-10">
         <button class="btn btn-secondary" id="btnPrev" disabled>◀ Prev</button>
         <button class="btn btn-emerald flex-1" id="btnNext" disabled>Next ▶</button>
-        <button class="btn btn-outline" id="btnCheckQueue" disabled title="Cek status chat via search WA Web">Cek</button>
+        <button class="btn btn-outline" id="btnCheckQueue" disabled title="Pindai kotak pencarian WA Web untuk cek status chat (sudah chat / unread / belum)">🔍 Cek WA</button>
       </div>
 
       <div class="check-progress hidden" id="checkProgressRow">

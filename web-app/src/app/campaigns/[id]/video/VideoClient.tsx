@@ -718,6 +718,48 @@ export default function CampaignVideoPage({
 
   const [isExporting, setIsExporting] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
+  const [copiedShortfallLabel, setCopiedShortfallLabel] = useState<string | null>(null);
+
+  const handleCopyShortfallWa = async () => {
+    try {
+      const lines: string[] = [];
+      for (const cc of finalListingData) {
+        const creator = cc.creators || {};
+        const sowVt = Number(cc.qty_vt) || 0;
+        if (sowVt <= 0) continue;
+
+        let creatorVideos = localVideos.filter(v => v.campaign_creator_id === cc.id);
+        if (creatorVideos.length === 0 && cc.videos && cc.videos.length > 0) {
+          creatorVideos = cc.videos;
+        }
+        const m = metricsMap.get(cc.id);
+        const uploadedCount = Math.max(
+          creatorVideos.filter((v: any) => (v.link_video && String(v.link_video).trim()) || (v.content_uid && String(v.content_uid).trim())).length,
+          Number(m?.uploadedVtCount || 0)
+        );
+        if (uploadedCount >= sowVt) continue;
+
+        const rawWa =
+          creator.creator_contacts?.find((c: any) => c.status === 'aktif')?.nomor ||
+          creator.creator_contacts?.[0]?.nomor ||
+          '';
+        const cleanWa = String(rawWa).trim();
+        if (!cleanWa) continue;
+        lines.push(`${creator.username || '-'}\t${cleanWa}`);
+      }
+
+      if (lines.length === 0) {
+        alert("Tidak ada kreator yang masih kurang VT (atau nomor WA-nya belum terisi) pada filter saat ini.");
+        return;
+      }
+
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopiedShortfallLabel(`Tersalin (${lines.length})`);
+      setTimeout(() => setCopiedShortfallLabel(null), 2800);
+    } catch (err: any) {
+      alert("Gagal menyalin ke clipboard: " + (err?.message || 'Coba ulangi'));
+    }
+  };
 
   const handleExportPerCreator = () => {
     setShowExportMenu(false);
@@ -2742,6 +2784,15 @@ export default function CampaignVideoPage({
                     <RotateCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-primary' : ''}`} />
                     <span className="hidden sm:inline">Refresh</span>
                   </button>
+                      <button
+                        type="button"
+                        onClick={handleCopyShortfallWa}
+                        className="btn bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 flex items-center gap-1.5 whitespace-nowrap h-fit text-xs font-semibold"
+                        title="Salin daftar Username + No WA kreator yang masih kurang VT (siap paste ke Mini-Excel WA Extension)"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>{copiedShortfallLabel || 'Salin WA Kurang VT'}</span>
+                      </button>
                   <div className="relative">
                     <button
                       type="button"
@@ -3579,10 +3630,25 @@ export default function CampaignVideoPage({
                       <div className={`p-2 rounded-full ${isExpanded ? 'bg-indigo-100 text-indigo-600' : 'bg-slate-200 text-slate-500'}`}>
                         {isExpanded ? <ChevronDown className="w-5 h-5" /> : <ChevronRight className="w-5 h-5" />}
                       </div>
-                      <div onClick={(e) => e.stopPropagation()}>
+                      <div onClick={(e) => e.stopPropagation()} className="flex flex-wrap items-center gap-2">
                         <Link href={`/creator-pool/${creator.id}`} className="font-bold text-[16px] hover:text-indigo-600 hover:underline transition-colors">
                           @{creator.username}
                         </Link>
+                        {(() => {
+                          const sowVal = Number(cc.qty_vt) || 0;
+                          const doneVal = Number(m?.uploadedVtCount ?? creatorVideos.filter((v: any) => v.link_video).length);
+                          if (sowVal <= 0) return null;
+                          const kurang = Math.max(0, sowVal - doneVal);
+                          return kurang === 0 ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                              ✓ SOW Lengkap
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                              Kurang {kurang} VT
+                            </span>
+                          );
+                        })()}
                       </div>
                       
                       {/* Summary Metrics */}

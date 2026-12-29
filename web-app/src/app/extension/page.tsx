@@ -49,7 +49,7 @@ const EXTENSIONS_CATALOG: ExtensionDoc[] = [
     slug: 'scraper',
     name: 'TNT Scrapping Creator',
     shortName: 'Scrapping Creator',
-    version: 'v2.1.0',
+    version: 'v2.1.1',
     targetTeam: 'Tim Database & Sourcing',
     targetSites: [
       'affiliate-id.tokopedia.com',
@@ -97,7 +97,7 @@ const EXTENSIONS_CATALOG: ExtensionDoc[] = [
     slug: 'wa',
     name: 'TNT WA Follow-Up & Tagging',
     shortName: 'WA Follow-Up & Tag',
-    version: 'v1.4.9',
+    version: 'v1.5.0',
     targetTeam: 'Tim PIC, Outreach & Dealing',
     targetSites: ['web.whatsapp.com'],
     folderName: 'wa-extension/',
@@ -140,7 +140,7 @@ const EXTENSIONS_CATALOG: ExtensionDoc[] = [
     slug: 'orders',
     name: 'TNT Affiliate Orders Auto-Exporter',
     shortName: 'Orders Auto-Exporter',
-    version: 'v1.0.0',
+    version: 'v1.0.1',
     targetTeam: 'Tim Data, Finance & Admin',
     targetSites: [
       'partner.tiktokshop.com',

@@ -22,6 +22,7 @@ const EXTENSION_SPECS: Record<
       'popup.css',
       'popup.html',
       'popup.js',
+      'UPDATE-EXT.bat',
     ],
   },
   wa: {
@@ -50,6 +51,7 @@ const EXTENSION_SPECS: Record<
       'popup.css',
       'popup.html',
       'popup.js',
+      'UPDATE-EXT.bat',
     ],
   },
 };
