@@ -150,12 +150,20 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+const EXT_BUILD_DATE = '29 Des 2026';
+
 function renderConnectionBanner() {
   const dot = el('connDot');
   const userText = el('connUserText');
   const targetBadge = el('connTargetBadge');
   const waBadge = el('connWaBadge');
+  const versionBadge = el('connVersionBadge');
   const loginRow = el('bannerLoginRow');
+
+  if (versionBadge) {
+    const ver = chrome?.runtime?.getManifest?.()?.version || '1.4.8';
+    versionBadge.textContent = `v${ver} • ${EXT_BUILD_DATE}`;
+  }
 
   const user = state.connectedUser || state.config.cachedUser;
   const hostLabel = state.config.baseUrl.replace(/^https?:\/\//, '');

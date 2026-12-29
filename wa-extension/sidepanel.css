@@ -1066,6 +1066,12 @@ textarea {
   color: #64748b;
   border-color: #cbd5e1;
 }
+.meta-ver {
+  background: rgba(251, 191, 36, 0.16);
+  color: #fde68a;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  font-weight: 700;
+}
 .mini-excel-wrap {
   margin-top: 6px;
   max-height: 165px;
