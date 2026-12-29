@@ -97,7 +97,7 @@ const EXTENSIONS_CATALOG: ExtensionDoc[] = [
     slug: 'wa',
     name: 'TNT WA Follow-Up & Tagging',
     shortName: 'WA Follow-Up & Tag',
-    version: 'v1.4.8',
+    version: 'v1.4.9',
     targetTeam: 'Tim PIC, Outreach & Dealing',
     targetSites: ['web.whatsapp.com'],
     folderName: 'wa-extension/',

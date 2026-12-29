@@ -1274,12 +1274,17 @@
     const selectors = [
       '[data-testid="chat-list-search-container"] [contenteditable="true"]',
       '[data-testid="chat-list-search-container"] input',
+      '#side input[type="text"]',
+      '#side input[aria-label*="Cari"]',
+      '#side input[aria-label*="Search"]',
+      '#side input[placeholder*="Cari"]',
+      '#side input[placeholder*="Search"]',
       '#side div[role="textbox"][contenteditable="true"]',
       '#side [data-lexical-editor="true"]',
     ];
     for (const sel of selectors) {
       const el = document.querySelector(sel);
-      if (el) return el;
+      if (el && !el.closest('#main') && !el.closest('footer')) return el;
     }
     return null;
   }
@@ -1315,14 +1320,23 @@
 
     const rows = Array.from(
       document.querySelectorAll(
-        '[data-testid="chat-list"] [data-testid="cell-frame-container"], #pane-side [data-testid="cell-frame-container"], #pane-side [role="listitem"]'
+        '[data-testid="chat-list"] [data-testid="cell-frame-container"], #pane-side [data-testid="cell-frame-container"], #pane-side [role="listitem"], #pane-side [role="row"]'
       )
     );
     if (rows.length === 0) {
       return { found: false, row: null };
     }
 
-    const firstRow = rows[0];
+    // Pastikan hasil pencarian benar-benar cocok dengan nomor (bukan chat pinned yang tidak terfilter)
+    const tailDigits = phone.slice(-8);
+    const matchedRow =
+      rows.find((r) => (r.textContent || '').replace(/\D/g, '').includes(tailDigits)) ||
+      (rows.length <= 2 ? rows[0] : null);
+    if (!matchedRow) {
+      return { found: false, row: null };
+    }
+
+    const firstRow = matchedRow;
     const title = firstRow.querySelector('[data-testid="cell-frame-title"]')?.textContent?.trim() || null;
     const snippet = firstRow.querySelector('[data-testid="cell-frame-secondary"]')?.textContent?.trim() || null;
     const timestamp = firstRow.querySelector('[data-testid="chat-list-timestamp"]')?.textContent?.trim() || null;
@@ -1385,17 +1399,30 @@
     const newChatBtn = findNewChatButton();
     if (!newChatBtn) return { supported: false };
 
+    const prevSearchEl = findSearchInput();
+
     ['mousedown', 'mouseup', 'click'].forEach((evt) => {
       newChatBtn.dispatchEvent(new MouseEvent(evt, { bubbles: true, cancelable: true, view: window }));
     });
     await sleep(500);
 
-    // Cari input pencarian di dalam panel Obrolan Baru (WAJIB di luar #main & footer agar tidak nyasar ke kolom chat!)
+    // Cari input pencarian di dalam panel Obrolan Baru (WAJIB di luar #main & footer, dan bukan search box #side lama)
     const findDrawerSearchInput = () => {
+      const active = document.activeElement;
+      if (
+        active &&
+        active !== prevSearchEl &&
+        !active.closest('#main') &&
+        !active.closest('footer') &&
+        (active.tagName === 'INPUT' || active.getAttribute('contenteditable') === 'true')
+      ) {
+        return active;
+      }
       const boxes = Array.from(
-        document.querySelectorAll('#app div[role="textbox"][contenteditable="true"], #app input[type="text"]')
+        document.querySelectorAll('#app div[role="textbox"][contenteditable="true"], #app input[type="text"], #app input[type="search"]')
       );
       for (const el of boxes) {
+        if (el === prevSearchEl) continue;
         if (el.closest('#main') || el.closest('footer')) continue;
         const rect = el.getBoundingClientRect();
         if (rect.width > 40 && rect.height > 10) return el;
