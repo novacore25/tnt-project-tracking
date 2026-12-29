@@ -717,8 +717,99 @@ export default function CampaignVideoPage({
   };
 
   const [isExporting, setIsExporting] = useState(false);
+  const [showExportMenu, setShowExportMenu] = useState(false);
+
+  const handleExportPerCreator = () => {
+    setShowExportMenu(false);
+    try {
+      if (finalListingData.length === 0) {
+        alert("Belum ada data kreator untuk diekspor");
+        return;
+      }
+      setIsExporting(true);
+
+      const prepared = finalListingData.map((cc: any) => {
+        const creator = cc.creators || {};
+        const noWa =
+          creator.creator_contacts?.find((c: any) => c.status === 'aktif')?.nomor ||
+          creator.creator_contacts?.[0]?.nomor ||
+          '-';
+
+        let creatorVideos = localVideos.filter(v => v.campaign_creator_id === cc.id);
+        if (creatorVideos.length === 0 && cc.videos && cc.videos.length > 0) {
+          creatorVideos = cc.videos;
+        }
+
+        const validLinks = [...creatorVideos]
+          .filter((v: any) => (v.link_video && String(v.link_video).trim()) || (v.content_uid && String(v.content_uid).trim()))
+          .sort((a: any, b: any) => (Number(a.urutan) || 9999) - (Number(b.urutan) || 9999))
+          .map((v: any) => {
+            if (v.link_video && String(v.link_video).trim()) return String(v.link_video).trim();
+            if (v.content_uid && creator.username) {
+              return `https://www.tiktok.com/@${creator.username}/video/${v.content_uid}`;
+            }
+            return String(v.content_uid || '-');
+          });
+
+        const sowVt = Number(cc.qty_vt) || 0;
+        const m = metricsMap.get(cc.id);
+        const uploadedCount = Math.max(validLinks.length, Number(m?.uploadedVtCount || 0));
+        const kurangVt = Math.max(0, sowVt - uploadedCount);
+
+        return {
+          username: creator.username ? `@${creator.username}` : '-',
+          namaAsli: creator.nama_asli || '-',
+          noWa,
+          tier: cc.tier || '-',
+          sowVt,
+          uploadedCount,
+          kurangVt,
+          statusSow: sowVt === 0 ? 'Tanpa SOW' : kurangVt === 0 ? 'Lengkap' : `Kurang ${kurangVt} VT`,
+          totalGmv: Number(m?.totalGmv || 0),
+          totalViews: Number(m?.totalViews || 0),
+          links: validLinks,
+        };
+      });
+
+      const maxVtCols = Math.max(
+        1,
+        ...prepared.map(r => Math.max(r.sowVt, r.links.length))
+      );
+
+      const formattedRows = prepared.map((r, idx) => {
+        const row: Record<string, any> = {
+          'No': idx + 1,
+          'Username': r.username,
+          'Nama Asli': r.namaAsli,
+          'No WA': r.noWa,
+          'Tier': r.tier,
+          'SOW VT': r.sowVt,
+          'Total VT Dibuat': r.uploadedCount,
+          'Kekurangan VT': r.kurangVt,
+          'Status SOW': r.statusSow,
+          'Total GMV': r.totalGmv,
+          'Total Views': r.totalViews,
+        };
+        for (let i = 0; i < maxVtCols; i++) {
+          row[`VT ${i + 1}`] = r.links[i] || '';
+        }
+        return row;
+      });
+
+      const ws = XLSX.utils.json_to_sheet(formattedRows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "Per Kreator");
+      XLSX.writeFile(wb, `Export_Per_Kreator_Campaign_${campaignId}_${new Date().toISOString().split('T')[0]}.xlsx`);
+    } catch (err: any) {
+      console.error("Export Per Kreator Error:", err);
+      alert("Gagal melakukan export per kreator: " + err.message);
+    } finally {
+      setIsExporting(false);
+    }
+  };
 
   const handleExport = () => {
+    setShowExportMenu(false);
     try {
       if (viewMode === 'draft') {
         if (processedDraftsData.length === 0) {
@@ -2651,9 +2742,48 @@ export default function CampaignVideoPage({
                     <RotateCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-primary' : ''}`} />
                     <span className="hidden sm:inline">Refresh</span>
                   </button>
-                  <button onClick={handleExport} disabled={isExporting} className="btn bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-2 whitespace-nowrap h-fit">
-                     {isExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Export
-                  </button>
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (viewMode === 'draft') {
+                          handleExport();
+                        } else {
+                          setShowExportMenu(prev => !prev);
+                        }
+                      }}
+                      disabled={isExporting}
+                      className="btn bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-2 whitespace-nowrap h-fit"
+                    >
+                      {isExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                      <span>Export</span>
+                      {viewMode !== 'draft' && <ChevronDown className="w-3.5 h-3.5 text-slate-400" />}
+                    </button>
+                    {showExportMenu && viewMode !== 'draft' && (
+                      <>
+                        <div className="fixed inset-0 z-30" onClick={() => setShowExportMenu(false)} />
+                        <div className="absolute right-0 mt-1.5 w-64 bg-white border border-slate-200 rounded-xl shadow-lg z-40 py-1.5 text-left">
+                          <button
+                            type="button"
+                            onClick={handleExportPerCreator}
+                            className="w-full px-3.5 py-2.5 text-left hover:bg-indigo-50 transition-colors flex flex-col gap-0.5 cursor-pointer"
+                          >
+                            <span className="text-xs font-bold text-slate-800">👥 Export Per Kreator (Cek SOW VT)</span>
+                            <span className="text-[11px] text-slate-500">1 baris = 1 kreator, kolom VT 1..N melebar + kolom Kekurangan VT</span>
+                          </button>
+                          <div className="border-t border-slate-100 my-1" />
+                          <button
+                            type="button"
+                            onClick={handleExport}
+                            className="w-full px-3.5 py-2.5 text-left hover:bg-slate-50 transition-colors flex flex-col gap-0.5 cursor-pointer"
+                          >
+                            <span className="text-xs font-bold text-slate-800">🎬 Export Per Video</span>
+                            <span className="text-[11px] text-slate-500">1 baris = 1 video (Views, Likes, RPM, GMV)</span>
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
                   {hasAccess && syncPublicTargets.allUnconnectedTargets.length > 0 && (
                     <button
                       type="button"
