@@ -97,7 +97,7 @@ const EXTENSIONS_CATALOG: ExtensionDoc[] = [
     slug: 'wa',
     name: 'TNT WA Follow-Up & Tagging',
     shortName: 'WA Follow-Up & Tag',
-    version: 'v1.5.0',
+    version: 'v1.5.1',
     targetTeam: 'Tim PIC, Outreach & Dealing',
     targetSites: ['web.whatsapp.com'],
     folderName: 'wa-extension/',
@@ -106,12 +106,12 @@ const EXTENSIONS_CATALOG: ExtensionDoc[] = [
     accentBg: 'from-emerald-600 to-teal-700',
     badgeText: 'Asisten WhatsApp Web',
     summary:
-      'Sidepanel resmi di WhatsApp Web untuk membuka antrean nomor kreator berurutan (Next ▶), melihat histori campaign, menandai status follow-up lintas campaign, serta mengirim blast terjadwal.',
+      'Sidepanel resmi di WhatsApp Web untuk membuka antrean nomor kreator berurutan (Next ▶), melihat histori campaign + status pembayaran & bukti transfer, menandai follow-up, auto-backup chat kreator DB TNT, serta blast terjadwal.',
     features: [
+      'Auto-Backup Chat Otomatis (Opsi A): saat room chat kreator DB TNT dibuka/di-scroll, riwayat pesan otomatis tersimpan permanen ke server meski Side Panel ditutup (chat grup & non-DB dilewati demi privasi).',
+      'Koneksi Keuangan Langsung: lihat ratecard/fee, status bayar (Lunas / Diajukan / Belum Bayar), dan klik langsung link Bukti Transfer per campaign dari WA Web.',
       'Login fleksibel: klik "Login Google" langsung, "Salin Link Login" untuk profil Chrome berbeda, atau pakai Token PIC.',
-      'Antrean nomor dari Paste Excel/Sheets, Mini-Excel, atau Tarik Antrean langsung dari Campaign TNT.',
-      'Tag status follow-up & simpan link VT langsung dari chat WhatsApp Web (terlihat juga badge in-page).',
-      'Blast WA terjadwal dengan multi-template acak ({username}, {campaign}, spintax), jeda per chat/batch, dan Log Aktivitas detail.',
+      'Antrean nomor dari Paste Excel/Sheets, Mini-Excel, atau Tarik Antrean langsung dari Campaign TNT + Blast WA terjadwal.',
     ],
     steps: [
       {

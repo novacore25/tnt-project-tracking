@@ -527,6 +527,13 @@
     const otherCamps = allCamps.filter((c) => c.approval !== 'approved');
 
     const hasMultiCreators = Array.isArray(ctx?.creators) && ctx.creators.length > 1;
+    const formatCompactRp = (num) => {
+      const n = Number(num || 0);
+      if (!n || n <= 0) return '';
+      if (n >= 1000000) return `Rp${(n / 1000000).toFixed(n % 1000000 === 0 ? 0 : 1)}jt`;
+      if (n >= 1000) return `Rp${Math.round(n / 1000)}rb`;
+      return `Rp${n}`;
+    };
     const campCardsHtml = approvedCamps
       .map((c) => {
         const target = Math.max(Number(c.qty_vt || 0), 2);
@@ -534,6 +541,20 @@
         const pct = Math.min(100, Math.round((count / target) * 100));
         const isDone = count >= target;
         const unameMeta = hasMultiCreators && c.creator_username ? `@${c.creator_username}` : '';
+        const pay = c.payment_summary || null;
+        const feeTxt = Number(c.price || 0) > 0 ? formatCompactRp(c.price) : '';
+        const firstProof = pay?.bukti_transfer_urls?.[0] || null;
+        let payHtml = '';
+        if (pay?.status === 'paid') {
+          const paidLabel = pay.total_paid > 0 ? `Lunas ${formatCompactRp(pay.total_paid)}` : 'Lunas';
+          payHtml = firstProof?.url
+            ? `<a href="${escapeHtml(firstProof.url)}" target="_blank" style="color:#15803d;font-weight:700;text-decoration:none;" title="Klik untuk lihat bukti bayar">✅ ${escapeHtml(paidLabel)} • 🧾 Bukti ↗</a>`
+            : `<span style="color:#15803d;font-weight:700;">✅ ${escapeHtml(paidLabel)}</span>`;
+        } else if (pay?.status === 'in_progress') {
+          payHtml = `<span style="color:#b45309;font-weight:700;">⏳ Proses ${formatCompactRp(pay.total_pending)}</span>`;
+        } else if (feeTxt) {
+          payHtml = `<span style="color:#64748b;">Fee ${escapeHtml(feeTxt)} • Blm Bayar</span>`;
+        }
         return `
           <div class="tnt-camp-card ${isDone ? 'done' : ''}">
             <div class="tnt-camp-card-top">
@@ -541,7 +562,7 @@
               <span class="tnt-camp-vt">${count}/${target} VT</span>
             </div>
             <div class="tnt-prog-track"><div class="tnt-prog-fill" style="width:${pct}%"></div></div>
-            ${unameMeta || c.sample_progress ? `<div class="tnt-camp-meta">${unameMeta ? `<span>${escapeHtml(unameMeta)}</span>` : ''}${c.sample_progress ? `<span>${escapeHtml(c.sample_progress)}</span>` : ''}</div>` : ''}
+            ${unameMeta || c.sample_progress || payHtml ? `<div class="tnt-camp-meta" style="gap:6px;flex-wrap:wrap;">${unameMeta ? `<span>${escapeHtml(unameMeta)}</span>` : ''}${payHtml}${c.sample_progress ? `<span>${escapeHtml(c.sample_progress)}</span>` : ''}</div>` : ''}
           </div>
         `;
       })
@@ -1074,6 +1095,22 @@
     return null;
   }
 
+  function detectChatFlags(mainEl, headerTitle) {
+    const headerText = (mainEl.querySelector('header')?.textContent || '').toLowerCase();
+    const titleLower = String(headerTitle || '').toLowerCase();
+    const isGroupChat = Boolean(
+      mainEl.querySelector('div[data-id*="@g.us"]') ||
+        headerText.includes('info grup') ||
+        headerText.includes('group info')
+    );
+    const isSelfChat = Boolean(
+      /\((anda|you)\)\s*$/i.test(titleLower) ||
+        headerText.includes('kirim pesan ke diri sendiri') ||
+        headerText.includes('message yourself')
+    );
+    return { isGroupChat, isSelfChat };
+  }
+
   function extractActiveChatSnapshot() {
     const mainEl = document.querySelector('#main') || document.querySelector('main');
     if (!mainEl) {
@@ -1081,7 +1118,8 @@
     }
 
     const headerTitle = getActiveHeaderTitle();
-    const detectedPhone = detectPhoneFromDom(headerTitle);
+    const { isGroupChat, isSelfChat } = detectChatFlags(mainEl, headerTitle);
+    const detectedPhone = isGroupChat || isSelfChat ? null : detectPhoneFromDom(headerTitle);
     const rowNodes = Array.from(mainEl.querySelectorAll('div[data-id][data-testid^="conv-msg-"]'));
 
     const allMessages = [];
@@ -1136,9 +1174,10 @@
       });
     }
 
-    const inbound = allMessages.filter((m) => m.direction === 'in').slice(-10);
-    const outbound = allMessages.filter((m) => m.direction === 'out').slice(-10);
+    const inboundCount = allMessages.filter((m) => m.direction === 'in').length;
+    const outboundCount = allMessages.filter((m) => m.direction === 'out').length;
     const lastMsg = allMessages[allMessages.length - 1] || null;
+    const messagesForBackup = allMessages.slice(-150);
 
     // Ekstrak seluruh link TikTok dari bubble chat aktif (teks maupun anchor href)
     const tiktokLinkMap = new Map();
@@ -1181,20 +1220,18 @@
 
     return {
       hasOpenChat: true,
+      isGroupChat,
+      isSelfChat,
       headerTitle,
       detectedPhone,
-      inboundCount: inbound.length,
-      outboundCount: outbound.length,
+      inboundCount,
+      outboundCount,
       lastDirection: lastMsg?.direction || null,
       lastSentAtIso: lastMsg?.sentAtIso || null,
       lastSentAtRaw: lastMsg?.sentAtRaw || null,
       lastMessagePreview: lastMsg?.messageText?.slice(0, 120) || null,
       detectedTikTokLinks,
-      messages: [...inbound, ...outbound].sort((a, b) => {
-        const ta = a.sentAtIso ? Date.parse(a.sentAtIso) : 0;
-        const tb = b.sentAtIso ? Date.parse(b.sentAtIso) : 0;
-        return ta - tb;
-      }),
+      messages: messagesForBackup,
     };
   }
 
@@ -1560,7 +1597,9 @@
         }
         renderInpageBar(snap);
 
-        const sig = `${snap.detectedPhone || ''}|${snap.headerTitle || ''}|${snap.inboundCount}|${snap.outboundCount}|${snap.lastMessagePreview || ''}|${(snap.detectedTikTokLinks || []).length}`;
+        const firstMsgId = snap.messages?.[0]?.waMessageId || '';
+        const lastMsgId = snap.messages?.[snap.messages.length - 1]?.waMessageId || '';
+        const sig = `${snap.detectedPhone || ''}|${snap.isGroupChat ? 'G' : snap.isSelfChat ? 'S' : 'P'}|${snap.headerTitle || ''}|${snap.messages?.length || 0}|${firstMsgId}|${lastMsgId}|${(snap.detectedTikTokLinks || []).length}`;
         if (sig !== lastSnapshotSignature) {
           lastSnapshotSignature = sig;
           chrome.runtime.sendMessage({

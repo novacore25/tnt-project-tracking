@@ -1300,3 +1300,70 @@ textarea {
 .blast-log-line.err { color: #fca5a5; }
 .blast-log-line.warn { color: #fde047; }
 .blast-log-line.info { color: #cbd5e1; }
+
+.auto-backup-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+  white-space: nowrap;
+}
+.auto-backup-pill.synced {
+  background: #ecfdf5;
+  color: #047857;
+  border-color: #a7f3d0;
+}
+.auto-backup-pill.skipped {
+  background: #f8fafc;
+  color: #64748b;
+  border-color: #e2e8f0;
+}
+
+.db-chip-pay {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+}
+.pay-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+}
+.pay-badge.paid {
+  background: #dcfce7;
+  color: #166534;
+}
+.pay-badge.pending {
+  background: #fef3c7;
+  color: #92400e;
+}
+.pay-badge.unpaid {
+  background: #f1f5f9;
+  color: #64748b;
+}
+.pay-proof-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+  text-decoration: none;
+}
+.pay-proof-link:hover {
+  background: #dbeafe;
+}

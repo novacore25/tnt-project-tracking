@@ -15,6 +15,114 @@ const STORAGE_KEYS = {
 
 const DEFAULT_BASE_URL = 'https://campaign.tntkreatif.com';
 
+// Cache auto-backup chat di background (berjalan otomatis meski Side Panel ditutup)
+const syncedMsgIdsByPhone = new Map(); // phone -> Set<waMessageId>
+const unknownPhoneSkipUntil = new Map(); // phone -> epoch ms (skip 3 menit jika belum ada di DB TNT)
+const backupInFlightPhones = new Set();
+
+function markPhonePotentiallyRegistered(phone) {
+  if (!phone) return;
+  unknownPhoneSkipUntil.delete(String(phone));
+}
+
+async function runBackgroundAutoBackup(snapshot) {
+  if (!snapshot?.hasOpenChat || snapshot.isGroupChat || snapshot.isSelfChat) return;
+  const phone = String(snapshot.detectedPhone || '').trim();
+  const messages = Array.isArray(snapshot.messages) ? snapshot.messages : [];
+  if (!phone || messages.length === 0) return;
+  if (backupInFlightPhones.has(phone)) return;
+
+  const cfg = await getConfig();
+  if (!cfg.picToken && cfg.skipSessionAuth) return;
+
+  const skipUntil = unknownPhoneSkipUntil.get(phone) || 0;
+  if (Date.now() < skipUntil) {
+    chrome.runtime
+      .sendMessage({
+        type: 'WA_AUTO_BACKUP_STATUS',
+        phone,
+        status: 'skipped_unknown',
+      })
+      .catch(() => {});
+    return;
+  }
+
+  let sentSet = syncedMsgIdsByPhone.get(phone);
+  if (!sentSet) {
+    sentSet = new Set();
+    syncedMsgIdsByPhone.set(phone, sentSet);
+  }
+
+  const unsentMessages = messages.filter((m) => m?.waMessageId && !sentSet.has(m.waMessageId));
+  if (unsentMessages.length === 0) {
+    chrome.runtime
+      .sendMessage({
+        type: 'WA_AUTO_BACKUP_STATUS',
+        phone,
+        status: 'up_to_date',
+      })
+      .catch(() => {});
+    return;
+  }
+
+  backupInFlightPhones.add(phone);
+  try {
+    const data = await apiFetch('/api/wa-extension/messages', {
+      method: 'POST',
+      body: JSON.stringify({
+        phone,
+        waAccount: cfg.waAccountLabel || 'WA Web',
+        messages: unsentMessages,
+        onlyRegistered: true,
+      }),
+    });
+
+    if (data?.skipped && data?.reason === 'not_in_tnt_db') {
+      unknownPhoneSkipUntil.set(phone, Date.now() + 3 * 60 * 1000);
+      chrome.runtime
+        .sendMessage({
+          type: 'WA_AUTO_BACKUP_STATUS',
+          phone,
+          status: 'skipped_unknown',
+        })
+        .catch(() => {});
+      return;
+    }
+
+    for (const m of unsentMessages) {
+      if (m?.waMessageId) sentSet.add(m.waMessageId);
+    }
+    // Jaga agar Set tidak membengkak tanpa batas
+    if (sentSet.size > 600) {
+      const keep = Array.from(sentSet).slice(-400);
+      syncedMsgIdsByPhone.set(phone, new Set(keep));
+    }
+
+    if (data?.context) {
+      sendToWhatsAppTab({
+        type: 'UPDATE_INPAGE_CONTEXT',
+        context: data.context,
+        baseUrl: cfg.baseUrl,
+      }).catch(() => {});
+    }
+
+    chrome.runtime
+      .sendMessage({
+        type: 'WA_AUTO_BACKUP_STATUS',
+        phone,
+        status: 'synced',
+        inserted: Number(data?.inserted || 0),
+        totalInBatch: unsentMessages.length,
+        context: data?.context || null,
+      })
+      .catch(() => {});
+  } catch {
+    // Abaikan error sementara (mis. belum login / offline), akan dicoba lagi saat chat dibuka ulang
+  } finally {
+    backupInFlightPhones.delete(phone);
+  }
+}
+
 // Buka Side Panel otomatis saat ikon ekstensi diklik
 if (chrome.sidePanel && chrome.sidePanel.setPanelBehavior) {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -372,6 +480,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         case 'SAVE_WA_TAG': {
           const cfg = await getConfig();
+          markPhonePotentiallyRegistered(message.phone);
           const data = await apiFetch('/api/wa-extension/tags', {
             method: 'POST',
             body: JSON.stringify({
@@ -415,8 +524,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               phone: message.phone,
               waAccount: message.waAccount || cfg.waAccountLabel || 'WA Web',
               messages: message.messages || [],
+              onlyRegistered: message.onlyRegistered !== false,
             }),
           });
+          if (!data?.skipped && message.phone && Array.isArray(message.messages)) {
+            let sentSet = syncedMsgIdsByPhone.get(message.phone);
+            if (!sentSet) {
+              sentSet = new Set();
+              syncedMsgIdsByPhone.set(message.phone, sentSet);
+            }
+            for (const m of message.messages) {
+              if (m?.waMessageId) sentSet.add(m.waMessageId);
+            }
+          }
           sendResponse(data);
           return;
         }
@@ -531,6 +651,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               });
             }
           }
+          if (res?.success && res?.snapshot?.hasOpenChat) {
+            const snapForBackup = {
+              ...res.snapshot,
+              detectedPhone: res.snapshot.detectedPhone || res.phone || message.phone || null,
+            };
+            runBackgroundAutoBackup(snapForBackup).catch(() => {});
+          }
           sendResponse(res);
           return;
         }
@@ -556,7 +683,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           return;
         }
 
-        case 'WA_CHAT_UPDATED':
+        case 'WA_CHAT_UPDATED': {
+          // Auto-backup otomatis di background (Opsi A: hanya nomor terdaftar di DB TNT, skip grup & self-chat)
+          if (message.snapshot) {
+            runBackgroundAutoBackup(message.snapshot).catch(() => {});
+          }
+          // Teruskan event dari content script ke side panel yang terbuka
+          chrome.runtime.sendMessage(message).catch(() => {});
+          sendResponse({ ok: true });
+          return;
+        }
+
         case 'WA_QUEUE_CHECK_PROGRESS': {
           // Teruskan event dari content script ke side panel yang terbuka
           chrome.runtime.sendMessage(message).catch(() => {});

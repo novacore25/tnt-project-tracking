@@ -45,6 +45,22 @@ function sqlNormalizePhoneExpr(colSql: ReturnType<typeof sql.raw>) {
   `;
 }
 
+export interface WaPaymentProofItem {
+  label: string;
+  url: string;
+  nominal: number;
+  paid_at: string | null;
+}
+
+export interface WaCampaignPaymentSummary {
+  status: 'paid' | 'in_progress' | 'unpaid';
+  total_paid: number;
+  total_pending: number;
+  paid_at: string | null;
+  latest_batch_status: string | null;
+  bukti_transfer_urls: WaPaymentProofItem[];
+}
+
 export interface WaDbCampaignItem {
   campaign_creator_id: number;
   campaign_id: number;
@@ -54,10 +70,13 @@ export interface WaDbCampaignItem {
   approval: string;
   qty_vt: number;
   videos_count: number;
+  price: number;
+  status_bayar: string | null;
   pic_assist: string | null;
   sample_progress: string | null;
   creator_id?: number;
   creator_username?: string;
+  payment_summary?: WaCampaignPaymentSummary;
 }
 
 export interface WaTagItem {
@@ -297,7 +316,7 @@ export async function lookupCreatorContextByPhones(
     }
   }
 
-  // 3. Ambil histori campaign dari campaign_creators untuk creator yang cocok
+  // 3. Ambil histori campaign dari campaign_creators untuk creator yang cocok (+ status pembayaran & bukti bayar)
   const campaignsByCreatorId = new Map<number, WaDbCampaignItem[]>();
   if (matchedCreatorIds.length > 0) {
     const ccRows = asRows<{
@@ -310,6 +329,8 @@ export async function lookupCreatorContextByPhones(
       approval: string;
       qty_vt: number;
       videos_count: number;
+      price: string | number | null;
+      status_bayar: string | null;
       pic_assist: string | null;
       sample_progress: string | null;
     }>(
@@ -324,6 +345,8 @@ export async function lookupCreatorContextByPhones(
           cc.approval,
           COALESCE(cc.qty_vt, 0)::int AS qty_vt,
           COALESCE(v.cnt, 0)::int AS videos_count,
+          COALESCE(cc.price, 0)::bigint AS price,
+          cc.status_bayar,
           cc.pic_assist,
           cc.sample_progress
         FROM campaign_creators cc
@@ -339,11 +362,94 @@ export async function lookupCreatorContextByPhones(
       `)
     );
 
+    const ccIds = ccRows.map((r) => Number(r.campaign_creator_id));
+    const paymentByCcId = new Map<number, WaCampaignPaymentSummary>();
+
+    if (ccIds.length > 0) {
+      const payRows = asRows<{
+        campaign_creator_id: number;
+        final_status: string | null;
+        nominal: string | number | null;
+        actual_transfer: string | number | null;
+        payment_type: string | null;
+        batch_label: string | null;
+        batch_status: string | null;
+        paid_at: string | null;
+        bukti_transfer_url: string | null;
+      }>(
+        await db.execute(sql`
+          SELECT
+            pi.campaign_creator_id,
+            pi.final_status,
+            COALESCE(pi.nominal, 0)::bigint AS nominal,
+            COALESCE(pi.actual_transfer, 0)::bigint AS actual_transfer,
+            pi.payment_type,
+            pb.batch_label,
+            pb.status AS batch_status,
+            pb.paid_at::text AS paid_at,
+            pb.bukti_transfer_url
+          FROM payment_items pi
+          INNER JOIN payment_batches pb ON pb.id = pi.batch_id
+          WHERE pi.campaign_creator_id IN ${sqlInList(ccIds)}
+            AND COALESCE(pi.payment_type, '') != 'ads'
+          ORDER BY pb.paid_at DESC NULLS LAST, pi.created_at DESC, pi.id DESC
+        `)
+      );
+
+      for (const pr of payRows) {
+        const ccId = Number(pr.campaign_creator_id);
+        const existing = paymentByCcId.get(ccId) ?? {
+          status: 'unpaid' as const,
+          total_paid: 0,
+          total_pending: 0,
+          paid_at: null,
+          latest_batch_status: null,
+          bukti_transfer_urls: [],
+        };
+
+        const fStatus = String(pr.final_status || '').toLowerCase();
+        const nom = Number(pr.nominal || 0);
+        const actual = Number(pr.actual_transfer || 0);
+        const paidNominal = actual > 0 ? actual : nom;
+
+        if (!existing.latest_batch_status && fStatus !== 'rejected' && fStatus !== 'cancelled') {
+          existing.latest_batch_status = pr.batch_status || fStatus || null;
+        }
+
+        if (fStatus === 'paid') {
+          existing.total_paid += paidNominal;
+          if (!existing.paid_at && pr.paid_at) {
+            existing.paid_at = pr.paid_at;
+          }
+          const proofUrl = (pr.bukti_transfer_url || '').trim();
+          if (proofUrl && !existing.bukti_transfer_urls.some((b) => b.url === proofUrl)) {
+            existing.bukti_transfer_urls.push({
+              label: pr.batch_label || pr.payment_type || 'Bukti Transfer',
+              url: proofUrl,
+              nominal: paidNominal,
+              paid_at: pr.paid_at,
+            });
+          }
+        } else if (fStatus !== 'rejected' && fStatus !== 'cancelled') {
+          existing.total_pending += nom;
+        }
+
+        if (existing.total_paid > 0) {
+          existing.status = 'paid';
+        } else if (existing.total_pending > 0) {
+          existing.status = 'in_progress';
+        }
+
+        paymentByCcId.set(ccId, existing);
+      }
+    }
+
     for (const row of ccRows) {
       const cid = Number(row.creator_id);
+      const ccId = Number(row.campaign_creator_id);
       const arr = campaignsByCreatorId.get(cid) ?? [];
       arr.push({
-        campaign_creator_id: Number(row.campaign_creator_id),
+        campaign_creator_id: ccId,
         campaign_id: Number(row.campaign_id),
         campaign_nama: row.campaign_nama,
         brand_nama: row.brand_nama,
@@ -351,10 +457,24 @@ export async function lookupCreatorContextByPhones(
         approval: row.approval,
         qty_vt: Number(row.qty_vt || 0),
         videos_count: Number(row.videos_count || 0),
+        price: Number(row.price || 0),
+        status_bayar: row.status_bayar,
         pic_assist: row.pic_assist,
         sample_progress: row.sample_progress,
         creator_id: cid,
         creator_username: creatorUsernameById.get(cid) || undefined,
+        payment_summary: paymentByCcId.get(ccId) ?? {
+          status:
+            String(row.status_bayar || '').toLowerCase() === 'paid' ||
+            String(row.status_bayar || '').toLowerCase() === 'lunas'
+              ? 'paid'
+              : 'unpaid',
+          total_paid: 0,
+          total_pending: 0,
+          paid_at: null,
+          latest_batch_status: null,
+          bukti_transfer_urls: [],
+        },
       });
       campaignsByCreatorId.set(cid, arr);
     }
@@ -618,13 +738,15 @@ export interface IncomingWaMessageInput {
 }
 
 /**
- * Menyimpan maksimal 10 pesan inbound + 10 pesan outbound terbaru ke wa_messages secara deduplikatif.
+ * Menyimpan histori chat WA ke wa_messages secara append-only & deduplikatif (backup permanen).
+ * Default (Opsi A): hanya menyimpan nomor yang terdaftar di DB TNT (creators, creator_staging, atau wa_campaign_tags).
  */
 export async function syncWaMessagesBatch(
   input: {
     phone: string;
     waAccount: string;
     messages: IncomingWaMessageInput[];
+    onlyRegistered?: boolean;
   },
   profile: WaAuthProfile
 ) {
@@ -636,12 +758,42 @@ export async function syncWaMessagesBatch(
   const creatorMap = await resolveCreatorsByPhones([phoneNormalized]);
   const creatorId = creatorMap.get(phoneNormalized)?.id ?? null;
 
+  // Opsi A (Privasi): Auto-backup hanya untuk nomor yang terdaftar di DB TNT
+  // (Creator Pool / creator_contacts, Staging Creator, atau sudah punya Tag WA di TNT).
+  const enforceRegistered = input.onlyRegistered !== false;
+  if (enforceRegistered && !creatorId) {
+    const normStagingExpr = sqlNormalizePhoneExpr(sql.raw('cs.no_whatsapp'));
+    const regCheck = asRows<{ found: number }>(
+      await db.execute(sql`
+        SELECT 1 AS found
+        FROM creator_staging cs
+        WHERE cs.no_whatsapp IS NOT NULL
+          AND TRIM(cs.no_whatsapp) != ''
+          AND ${normStagingExpr} = ${phoneNormalized}
+        UNION ALL
+        SELECT 1 AS found
+        FROM wa_campaign_tags t
+        WHERE t.phone_normalized = ${phoneNormalized}
+        LIMIT 1
+      `)
+    );
+
+    if (regCheck.length === 0) {
+      return {
+        phone_normalized: phoneNormalized,
+        creator_id: null,
+        received: 0,
+        inserted: 0,
+        skipped: true,
+        reason: 'not_in_tnt_db' as const,
+      };
+    }
+  }
+
   const waAccount = input.waAccount?.trim() || 'WA Web';
 
-  // Batasi 10 inbound terbaru + 10 outbound terbaru (asumsi urutan kronologis dari DOM, ambil ekornya)
-  const inbound = input.messages.filter((m) => m.direction === 'in').slice(-10);
-  const outbound = input.messages.filter((m) => m.direction === 'out').slice(-10);
-  const capped = [...inbound, ...outbound];
+  // Backup permanen append-only (hingga 200 pesan per batch agar histori SOW/ratecard saat scroll ikut tersimpan utuh)
+  const capped = input.messages.slice(-200);
 
   let insertedCount = 0;
 
@@ -725,6 +877,8 @@ export async function syncWaMessagesBatch(
     creator_id: creatorId,
     received: capped.length,
     inserted: insertedCount,
+    skipped: false,
+    reason: null,
   };
 }
 

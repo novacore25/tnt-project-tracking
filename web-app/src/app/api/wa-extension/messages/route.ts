@@ -14,6 +14,7 @@ export async function POST(request: Request) {
       phone?: string;
       waAccount?: string;
       messages?: IncomingWaMessageInput[];
+      onlyRegistered?: boolean;
     };
 
     if (!body?.phone || !Array.isArray(body?.messages)) {
@@ -28,12 +29,16 @@ export async function POST(request: Request) {
         phone: body.phone,
         waAccount: body.waAccount || 'WA Web',
         messages: body.messages,
+        onlyRegistered: body.onlyRegistered !== false,
       },
       profile
     );
 
-    const contexts = await lookupCreatorContextByPhones([body.phone]);
-    const context = Object.values(contexts)[0] ?? null;
+    let context = null;
+    if (!syncResult.skipped) {
+      const contexts = await lookupCreatorContextByPhones([body.phone]);
+      context = Object.values(contexts)[0] ?? null;
+    }
 
     return NextResponse.json({
       success: true,

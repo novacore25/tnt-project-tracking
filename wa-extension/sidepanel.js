@@ -28,6 +28,7 @@ const state = {
   activeHeaderTitle: null,
   activeContext: null,
   activeChatSnapshot: null,
+  autoBackupStatusByPhone: {},
   contextsByPhone: {},
   resolvedVtCache: {},
   vtCart: [],
@@ -352,6 +353,41 @@ function renderActiveContext() {
 
   phoneEl.textContent = phone ? `+${phone}` : 'Klik nomor di antrean atau buka chat di WA Web';
 
+  // Indikator pasif Auto-Backup Chat (Opsi A: hanya nomor terdaftar DB TNT)
+  const backupBadge = el('autoBackupBadge');
+  if (backupBadge) {
+    const bState = phone ? state.autoBackupStatusByPhone[phone] : null;
+    if (snap?.isGroupChat) {
+      backupBadge.className = 'auto-backup-pill skipped';
+      backupBadge.textContent = '⏭ Chat Grup';
+      backupBadge.title = 'Chat grup tidak ikut di-backup ke server TNT.';
+    } else if (snap?.isSelfChat) {
+      backupBadge.className = 'auto-backup-pill skipped';
+      backupBadge.textContent = '⏭ Chat Pribadi';
+      backupBadge.title = 'Chat ke diri sendiri tidak ikut di-backup.';
+    } else if (!phone) {
+      backupBadge.className = 'auto-backup-pill';
+      backupBadge.textContent = '☁️ Auto-Backup';
+      backupBadge.title = 'Histori chat kreator DB TNT otomatis di-backup ke server saat chat dibuka.';
+    } else if (bState?.status === 'skipped_unknown') {
+      backupBadge.className = 'auto-backup-pill skipped';
+      backupBadge.textContent = '🔒 Belum di DB TNT';
+      backupBadge.title = 'Nomor belum terdaftar di DB TNT — dilewati demi privasi. Setelah masuk DB/di-tag, buka lagi chat untuk auto-backup.';
+    } else if (bState?.status === 'synced' || bState?.status === 'up_to_date') {
+      backupBadge.className = 'auto-backup-pill synced';
+      backupBadge.textContent = bState.inserted > 0 ? `✓ Ter-backup (+${bState.inserted})` : '✓ Ter-backup';
+      backupBadge.title = 'Histori chat otomatis tersimpan permanen di server TNT.';
+    } else if (ctx?.creator || ctx?.staging || (ctx?.waTags && ctx.waTags.length > 0)) {
+      backupBadge.className = 'auto-backup-pill synced';
+      backupBadge.textContent = '☁️ Auto-Backup Aktif';
+      backupBadge.title = 'Nomor terdaftar di DB TNT — histori chat otomatis tersimpan ke server.';
+    } else {
+      backupBadge.className = 'auto-backup-pill';
+      backupBadge.textContent = '☁️ Auto-Backup';
+      backupBadge.title = 'Histori chat kreator DB TNT otomatis di-backup ke server saat chat dibuka.';
+    }
+  }
+
   // Status chat bar
   if (snap?.hasOpenChat || (ctx?.recentMessages && ctx.recentMessages.length > 0)) {
     statusBar.classList.remove('hidden');
@@ -418,6 +454,11 @@ function renderActiveContext() {
   }
 
   // DB Creator Match Box
+  const formatRp = (num) => {
+    const n = Number(num || 0);
+    if (!n || n <= 0) return 'Rp 0';
+    return `Rp ${n.toLocaleString('id-ID')}`;
+  };
   if (!phone) {
     dbBox.innerHTML = '<div class="empty-state small">Pilih nomor atau buka chat untuk mencocokkan ke Database TNT.</div>';
   } else if (ctx?.creator) {
@@ -426,19 +467,41 @@ function renderActiveContext() {
     const campaignsHtml =
       ctx.dbCampaigns && ctx.dbCampaigns.length > 0
         ? ctx.dbCampaigns
-            .map(
-              (c) => `
+            .map((c) => {
+              const pay = c.payment_summary || null;
+              const feeStr = Number(c.price || 0) > 0 ? formatRp(c.price) : null;
+              const proofs = Array.isArray(pay?.bukti_transfer_urls) ? pay.bukti_transfer_urls : [];
+              let payBadgeHtml = '';
+              if (pay?.status === 'paid') {
+                const paidTxt = pay.total_paid > 0 ? `Lunas (${formatRp(pay.total_paid)})` : 'Lunas';
+                payBadgeHtml = `<span class="pay-badge paid">✅ ${escapeHtml(paidTxt)}</span>`;
+              } else if (pay?.status === 'in_progress') {
+                payBadgeHtml = `<span class="pay-badge pending">⏳ Diajukan (${escapeHtml(formatRp(pay.total_pending))})</span>`;
+              } else {
+                payBadgeHtml = `<span class="pay-badge unpaid">⚪ Belum Bayar</span>`;
+              }
+              const proofsHtml = proofs
+                .map(
+                  (p, idx) =>
+                    `<a href="${escapeHtml(p.url)}" target="_blank" class="pay-proof-link" title="${escapeHtml(p.label || 'Bukti Transfer')}">🧾 Bukti${proofs.length > 1 ? ` #${idx + 1}` : ''} ↗</a>`
+                )
+                .join('');
+              return `
           <div class="db-chip">
             <div class="db-chip-top">
               <span>${escapeHtml(c.campaign_nama)}</span>
               <span class="approval-badge ${escapeHtml(c.approval)}">${escapeHtml(c.approval)}</span>
             </div>
             <div class="db-chip-meta">
-              ${hasMulti && c.creator_username ? `<strong>@${escapeHtml(c.creator_username)}</strong> • ` : ''}${c.brand_nama ? `${escapeHtml(c.brand_nama)} • ` : ''}VT: ${c.videos_count}/${c.qty_vt}
+              ${hasMulti && c.creator_username ? `<strong>@${escapeHtml(c.creator_username)}</strong> • ` : ''}${c.brand_nama ? `${escapeHtml(c.brand_nama)} • ` : ''}VT: ${c.videos_count}/${c.qty_vt}${feeStr ? ` • Fee: <strong>${escapeHtml(feeStr)}</strong>` : ''}
               ${c.sample_progress ? ` • Sampel: ${escapeHtml(c.sample_progress)}` : ''}
             </div>
-          </div>`
-            )
+            <div class="db-chip-pay">
+              ${payBadgeHtml}
+              ${proofsHtml}
+            </div>
+          </div>`;
+            })
             .join('')
         : '<div class="empty-state small">Terdaftar di Creator Pool, belum masuk listing campaign.</div>';
 
@@ -754,7 +817,6 @@ async function openQueueIndex(idx) {
   if (openRes.snapshot?.hasOpenChat) {
     state.activeChatSnapshot = openRes.snapshot;
     renderActiveContext();
-    await syncActiveChatToDb(item.phone, openRes.snapshot);
   }
 }
 
@@ -772,11 +834,6 @@ async function handleSaveTag(andNext = false) {
     return;
   }
 
-  // Auto-sync chat ringan saat menyimpan tag agar histori selalu ter-update
-  if (state.activeChatSnapshot?.hasOpenChat && state.activeChatSnapshot.messages?.length > 0) {
-    syncActiveChatToDb(state.activePhone, state.activeChatSnapshot).catch(() => {});
-  }
-
   const res = await sendBg({
     type: 'SAVE_WA_TAG',
     phone: state.activePhone,
@@ -791,6 +848,16 @@ async function handleSaveTag(andNext = false) {
   if (!res.success) {
     showAlert('tagAlert', res.error || 'Gagal menyimpan tag.', false);
     return;
+  }
+
+  // Setelah tag tersimpan ke DB, langsung picu auto-backup agar kreator baru pun langsung ter-backup
+  if (
+    state.activeChatSnapshot?.hasOpenChat &&
+    !state.activeChatSnapshot.isGroupChat &&
+    !state.activeChatSnapshot.isSelfChat &&
+    state.activeChatSnapshot.messages?.length > 0
+  ) {
+    syncActiveChatToDb(state.activePhone, state.activeChatSnapshot).catch(() => {});
   }
 
   if (res.context) {
@@ -1976,21 +2043,6 @@ el('btnStopCheck').addEventListener('click', async () => {
   await sendBg({ type: 'WA_STOP_CHECK_QUEUE' });
 });
 
-el('btnManualSyncChat').addEventListener('click', async () => {
-  const res = await sendBg({ type: 'WA_READ_ACTIVE_CHAT' });
-  if (res.success && res.snapshot?.hasOpenChat) {
-    state.activeChatSnapshot = res.snapshot;
-    const targetPhone = res.snapshot.detectedPhone || state.activePhone;
-    if (targetPhone) {
-      state.activePhone = targetPhone;
-      await syncActiveChatToDb(targetPhone, res.snapshot);
-      showAlert('tagAlert', 'Chat berhasil disinkronkan ke DB TNT.', true);
-    } else {
-      showAlert('tagAlert', 'Nomor WA tidak terdeteksi di header. Pilih dari antrean.', false);
-    }
-  }
-});
-
 el('btnSaveTag').addEventListener('click', () => handleSaveTag(false));
 el('btnSaveAndNext').addEventListener('click', () => handleSaveTag(true));
 
@@ -2001,15 +2053,35 @@ chrome.runtime.onMessage.addListener((msg) => {
     return;
   }
 
+  if (msg.type === 'WA_AUTO_BACKUP_STATUS' && msg.phone) {
+    state.autoBackupStatusByPhone[msg.phone] = {
+      status: msg.status,
+      inserted: Number(msg.inserted || 0),
+      updatedAt: Date.now(),
+    };
+    if (msg.context) {
+      state.contextsByPhone[msg.phone] = msg.context;
+    }
+    if (state.activePhone === msg.phone) {
+      renderActiveContext();
+      renderQueue();
+    }
+    return;
+  }
+
   if (msg.type === 'WA_CHAT_UPDATED' && msg.snapshot) {
     state.activeChatSnapshot = msg.snapshot;
     state.activeHeaderTitle = msg.snapshot.headerTitle;
+    if (msg.snapshot.isGroupChat || msg.snapshot.isSelfChat) {
+      state.activePhone = null;
+      renderActiveContext();
+      return;
+    }
     const phone = msg.snapshot.detectedPhone || state.activePhone;
     if (phone) {
       state.activePhone = phone;
       refreshPhonesLookup([phone]).then(() => {
         renderActiveContext();
-        syncActiveChatToDb(phone, msg.snapshot);
       });
     } else {
       renderActiveContext();
