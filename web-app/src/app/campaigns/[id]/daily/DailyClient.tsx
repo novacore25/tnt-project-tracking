@@ -996,9 +996,9 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
         };
 
         const pacingLabel = (tgts: MonthlyTargetInfo) => {
-          if (!tgts.hasEndDate) return 'Sisa total (end date belum diset)';
-          if (tgts.isPastEnd) return `Lewat end date (${endDateLabel}) — 100% sisa total`;
-          return `Sisa s/d bln lalu ÷ ${tgts.divisor} bln (s/d ${endDateLabel})`;
+          if (!tgts.hasEndDate) return 'Target dari total campaign';
+          if (tgts.isPastEnd) return `Lewat end date (${endDateLabel})`;
+          return `Target bulanan (s/d ${endDateLabel})`;
         };
 
         return (
@@ -1012,33 +1012,9 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
             return (
               <div key={idx} className="ccard bg-gradient-to-br from-indigo-50 to-blue-100/50 border-indigo-100 min-w-[340px]">
                 <div className="p-[20px]">
-                  <div className="flex justify-between items-center gap-2 mb-4">
+                  <div className="flex justify-between items-center mb-4">
                      <h4 className="text-sm font-bold text-indigo-900 tracking-tight">{monthName}</h4>
-                     <div className="flex items-center gap-1.5">
-                       {tgts.hasEndDate && tgts.isPastEnd ? (
-                         <span
-                           className="bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full text-[9px] font-bold"
-                           title={paceHint}
-                         >
-                           LEWAT END DATE
-                         </span>
-                       ) : tgts.hasEndDate ? (
-                         <span
-                           className="bg-white/80 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-full text-[9px] font-bold"
-                           title={paceHint}
-                         >
-                           SISA ÷ {tgts.divisor} BLN
-                         </span>
-                       ) : (
-                         <span
-                           className="bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full text-[9px] font-bold"
-                           title={paceHint}
-                         >
-                           SISA TOTAL
-                         </span>
-                       )}
-                       <span className="bg-indigo-100 text-indigo-700 px-2.5 py-0.5 rounded-full text-[10px] font-bold">MONTHLY</span>
-                     </div>
+                     <span className="bg-indigo-100 text-indigo-700 px-3 py-1 rounded-full text-[11px] font-bold">MONTHLY</span>
                   </div>
                   
                   <div className="grid grid-cols-3 gap-2 mb-2">
