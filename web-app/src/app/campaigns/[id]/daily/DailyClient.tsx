@@ -849,7 +849,10 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
           approvedLiveNano: approvedLiveTiers.nano, approvedLiveMicro: approvedLiveTiers.micro, approvedLiveMacro: approvedLiveTiers.macro, approvedLiveMega: approvedLiveTiers.mega,
           totalVideos: g.videos.size,
           totalVideoCreators: g.videoCreators.size,
-          totalLiveSessions: g.liveSessions.size
+          totalLiveSessions: g.liveSessions.size,
+          videoCreatorUsernames: Array.from(g.videoCreators),
+          approvedCreatorUsernames: Array.from(g.approvedCreators.keys()),
+          liveCreatorUsernames: Array.from(g.approvedLiveCreators.keys()),
         };
       }).sort((a, b) => new Date(b.month + '-01').getTime() - new Date(a.month + '-01').getTime());
 
@@ -901,40 +904,101 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
         const targetCreator = Number(campaign.target_creator) || 0;
         const targetCreatorLive = Number(campaign.target_creator_live) || 0;
 
-        // Calculate chronological achievements
-        const chronologicalMonths = [...monthlyData].reverse(); // Oldest first
+        // Hitung sisa bulan inklusif dari bulan berjalan sampai end_date (YYYY-MM)
+        const endDateStr = campaign.end_date ? String(campaign.end_date).substring(0, 10) : null;
+        const endMonthParts = endDateStr ? endDateStr.split('-').map(Number) : null;
+        const endDateLabel = endDateStr
+          ? new Date(endDateStr + 'T00:00:00').toLocaleDateString('id-ID', { month: 'short', year: 'numeric' })
+          : null;
+
+        const getRemainingMonthsInfo = (monthStr: string) => {
+          if (!endMonthParts || endMonthParts.length < 2 || Number.isNaN(endMonthParts[0]) || Number.isNaN(endMonthParts[1])) {
+            return { divisor: 1, hasEndDate: false, isPastEnd: false };
+          }
+          const [curY, curM] = monthStr.split('-').map(Number);
+          const monthsLeft = (endMonthParts[0] - curY) * 12 + (endMonthParts[1] - curM) + 1;
+          if (monthsLeft >= 1) {
+            return { divisor: monthsLeft, hasEndDate: true, isPastEnd: false };
+          }
+          return { divisor: 1, hasEndDate: true, isPastEnd: true };
+        };
+
+        // Hitung target bulanan dinamis secara kronologis (bulan paling lama -> terbaru):
+        // Target Bulan N = (Total Target - Realisasi s/d Bulan N-1) ÷ Sisa Bulan s/d End Date
+        const chronologicalMonths = [...monthlyData].reverse();
         let runningGmv = 0;
         let runningVideo = 0;
         let runningLive = 0;
-        let runningVideoCreator = 0;
-        let runningApprovedCreator = 0;
-        let runningCreatorLive = 0;
-        
-        const monthlyTargets: Record<string, any> = {};
-        
+        const seenVideoCreators = new Set<string>();
+        const seenApprovedCreators = new Set<string>();
+        const seenLiveCreators = new Set<string>();
+
+        interface MonthlyTargetInfo {
+          divisor: number;
+          hasEndDate: boolean;
+          isPastEnd: boolean;
+          remGmv: number;
+          remVideo: number;
+          remLive: number;
+          remVideoCreator: number;
+          remApprovedCreator: number;
+          remCreatorLive: number;
+          targetGmv: number;
+          targetVideo: number;
+          targetLive: number;
+          targetVideoCreator: number;
+          targetApprovedCreator: number;
+          targetCreatorLive: number;
+        }
+        const monthlyTargets: Record<string, MonthlyTargetInfo> = {};
+
         chronologicalMonths.forEach(m => {
+          const { divisor, hasEndDate, isPastEnd } = getRemainingMonthsInfo(m.month);
+
+          const remGmv = Math.max(0, targetGmv - runningGmv);
+          const remVideo = Math.max(0, targetVideo - runningVideo);
+          const remLive = Math.max(0, targetLive - runningLive);
+          const remVideoCreator = Math.max(0, targetCreator - seenVideoCreators.size);
+          const remApprovedCreator = Math.max(0, targetCreator - seenApprovedCreators.size);
+          const remCreatorLive = Math.max(0, targetCreatorLive - seenLiveCreators.size);
+
           monthlyTargets[m.month] = {
-            targetGmv: Math.max(0, targetGmv - runningGmv),
-            targetVideo: Math.max(0, targetVideo - runningVideo),
-            targetLive: Math.max(0, targetLive - runningLive),
-            targetVideoCreator: Math.max(0, targetCreator - runningVideoCreator),
-            targetApprovedCreator: Math.max(0, targetCreator - runningApprovedCreator),
-            targetCreatorLive: Math.max(0, targetCreatorLive - runningCreatorLive),
+            divisor,
+            hasEndDate,
+            isPastEnd,
+            remGmv,
+            remVideo,
+            remLive,
+            remVideoCreator,
+            remApprovedCreator,
+            remCreatorLive,
+            targetGmv: remGmv > 0 ? Math.round(remGmv / divisor) : 0,
+            targetVideo: remVideo > 0 ? Math.ceil(remVideo / divisor) : 0,
+            targetLive: remLive > 0 ? Math.ceil(remLive / divisor) : 0,
+            targetVideoCreator: remVideoCreator > 0 ? Math.ceil(remVideoCreator / divisor) : 0,
+            targetApprovedCreator: remApprovedCreator > 0 ? Math.ceil(remApprovedCreator / divisor) : 0,
+            targetCreatorLive: remCreatorLive > 0 ? Math.ceil(remCreatorLive / divisor) : 0,
           };
-          
+
           runningGmv += (m.gmvOrganic || 0) + (m.gmvAds || 0);
           runningVideo += m.totalVideos || 0;
           runningLive += m.totalLiveSessions || 0;
-          runningVideoCreator += m.totalVideoCreators || 0;
-          runningApprovedCreator += m.totalCreators || 0;
-          runningCreatorLive += m.totalLiveCreators || 0;
+          (m.videoCreatorUsernames || []).forEach((u: string) => seenVideoCreators.add(u));
+          (m.approvedCreatorUsernames || []).forEach((u: string) => seenApprovedCreators.add(u));
+          (m.liveCreatorUsernames || []).forEach((u: string) => seenLiveCreators.add(u));
         });
-        
+
         const formatCompact = (num: number) => {
-          if (num >= 1000000000) return (num / 1000000000).toFixed(1) + 'M'; // Milyar
+          if (num >= 1000000000) return (num / 1000000000).toFixed(1) + 'M'; // Miliar
           if (num >= 1000000) return (num / 1000000).toFixed(1) + 'JT'; // Juta
           if (num >= 1000) return (num / 1000).toFixed(1) + 'K';
           return num.toString();
+        };
+
+        const pacingLabel = (tgts: MonthlyTargetInfo) => {
+          if (!tgts.hasEndDate) return 'Sisa total (end date belum diset)';
+          if (tgts.isPastEnd) return `Lewat end date (${endDateLabel}) — 100% sisa total`;
+          return `Sisa s/d bln lalu ÷ ${tgts.divisor} bln (s/d ${endDateLabel})`;
         };
 
         return (
@@ -943,17 +1007,45 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
             const dateObj = new Date(m.month + '-01');
             const monthName = dateObj.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
             const tgts = monthlyTargets[m.month];
-            
+            const paceHint = pacingLabel(tgts);
+
             return (
               <div key={idx} className="ccard bg-gradient-to-br from-indigo-50 to-blue-100/50 border-indigo-100 min-w-[340px]">
                 <div className="p-[20px]">
-                  <div className="flex justify-between items-center mb-4">
+                  <div className="flex justify-between items-center gap-2 mb-4">
                      <h4 className="text-sm font-bold text-indigo-900 tracking-tight">{monthName}</h4>
-                     <span className="bg-indigo-100 text-indigo-700 px-3 py-1 rounded-full text-[11px] font-bold">MONTHLY</span>
+                     <div className="flex items-center gap-1.5">
+                       {tgts.hasEndDate && tgts.isPastEnd ? (
+                         <span
+                           className="bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full text-[9px] font-bold"
+                           title={paceHint}
+                         >
+                           LEWAT END DATE
+                         </span>
+                       ) : tgts.hasEndDate ? (
+                         <span
+                           className="bg-white/80 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-full text-[9px] font-bold"
+                           title={paceHint}
+                         >
+                           SISA ÷ {tgts.divisor} BLN
+                         </span>
+                       ) : (
+                         <span
+                           className="bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full text-[9px] font-bold"
+                           title={paceHint}
+                         >
+                           SISA TOTAL
+                         </span>
+                       )}
+                       <span className="bg-indigo-100 text-indigo-700 px-2.5 py-0.5 rounded-full text-[10px] font-bold">MONTHLY</span>
+                     </div>
                   </div>
                   
                   <div className="grid grid-cols-3 gap-2 mb-2">
-                    <div className="bg-white/60 rounded-[10px] p-2 flex flex-col items-center justify-center text-center">
+                    <div
+                      className="bg-white/60 rounded-[10px] p-2 flex flex-col items-center justify-center text-center"
+                      title={tgts.targetGmv > 0 ? `Target bulan ini: Rp ${tgts.targetGmv.toLocaleString('id-ID')} | Sisa total: Rp ${Math.round(tgts.remGmv).toLocaleString('id-ID')} (${paceHint})` : 'Target GMV tidak diset / sudah tercapai'}
+                    >
                       <span className="text-[10px] font-semibold text-indigo-800 mb-1">GMV Total</span>
                       <span className="font-bold text-indigo-900 text-[11px]">
                         {formatCompact((m.gmvOrganic || 0) + (m.gmvAds || 0))} / {tgts.targetGmv > 0 ? formatCompact(tgts.targetGmv) : '-'}
@@ -973,19 +1065,28 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
                     </div>
                   </div>
                   <div className="grid grid-cols-3 gap-2 mb-4">
-                    <div className="bg-white/60 rounded-[10px] p-2 flex flex-col items-center justify-center text-center">
+                    <div
+                      className="bg-white/60 rounded-[10px] p-2 flex flex-col items-center justify-center text-center"
+                      title={tgts.targetVideoCreator > 0 ? `Target bulan ini: ${tgts.targetVideoCreator} kreator unik | Sisa total: ${tgts.remVideoCreator} (${paceHint})` : 'Target kreator tidak diset / sudah tercapai'}
+                    >
                       <span className="text-[10px] font-semibold text-indigo-800 mb-1">Kreator w/ VT</span>
                       <span className="font-bold text-indigo-900 text-[11px]">
                         {m.totalVideoCreators} / {tgts.targetVideoCreator > 0 ? tgts.targetVideoCreator : '-'}
                       </span>
                     </div>
-                    <div className="bg-white/60 rounded-[10px] p-2 flex flex-col items-center justify-center text-center">
+                    <div
+                      className="bg-white/60 rounded-[10px] p-2 flex flex-col items-center justify-center text-center"
+                      title={tgts.targetVideo > 0 ? `Target bulan ini: ${tgts.targetVideo} VT | Sisa total: ${tgts.remVideo} VT (${paceHint})` : 'Target VT tidak diset / sudah tercapai'}
+                    >
                       <span className="text-[10px] font-semibold text-indigo-800 mb-1">VT</span>
                       <span className="font-bold text-indigo-900 text-[11px]">
                         {m.totalVideos} / {tgts.targetVideo > 0 ? tgts.targetVideo : '-'}
                       </span>
                     </div>
-                    <div className="bg-white/60 rounded-[10px] p-2 flex flex-col items-center justify-center text-center">
+                    <div
+                      className="bg-white/60 rounded-[10px] p-2 flex flex-col items-center justify-center text-center"
+                      title={tgts.targetLive > 0 ? `Target bulan ini: ${tgts.targetLive} sesi | Sisa total: ${tgts.remLive} sesi (${paceHint})` : 'Target live tidak diset / sudah tercapai'}
+                    >
                       <span className="text-[10px] font-semibold text-indigo-800 mb-1">Live</span>
                       <span className="font-bold text-indigo-900 text-[11px]">
                         {m.totalLiveSessions} / {tgts.targetLive > 0 ? tgts.targetLive : '-'}
@@ -1033,14 +1134,14 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
                          </div>
                        </div>
                        {/* Kr Approve */}
-                       <div>
+                       <div title={tgts.targetApprovedCreator > 0 ? `Target bulan ini: ${tgts.targetApprovedCreator} kreator | Sisa total: ${tgts.remApprovedCreator} (${paceHint})` : 'Target kreator tidak diset / sudah tercapai'}>
                          <div className="flex items-center gap-1.5 mb-1">
                            <span className="text-[11px] font-bold text-indigo-900 leading-tight">Kr Approve</span>
                          </div>
                          <div className="flex flex-col gap-1">
                            <div className="flex items-end gap-1 leading-none">
                              <span className="font-bold text-emerald-600 text-[16px]">{m.totalCreators}</span>
-                             <span className="font-bold text-emerald-600/60 text-[11px] mb-[1px]">/ {tgts.targetApprovedCreator > 0 ? tgts.targetApprovedCreator : '0'}</span>
+                             <span className="font-bold text-emerald-600/60 text-[11px] mb-[1px]">/ {tgts.targetApprovedCreator > 0 ? tgts.targetApprovedCreator : '-'}</span>
                            </div>
                            <div className="text-[9px] text-indigo-700/60 font-medium">N {m.approvedNano} | Mi {m.approvedMicro} | Ma {m.approvedMacro} | Me {m.approvedMega}</div>
                          </div>
@@ -1056,14 +1157,14 @@ export default function CampaignDailyPerformanceClient({ campaignId }: { campaig
                          </div>
                        </div>
                        {/* Kr Live Approve */}
-                       <div>
+                       <div title={tgts.targetCreatorLive > 0 ? `Target bulan ini: ${tgts.targetCreatorLive} kreator live | Sisa total: ${tgts.remCreatorLive} (${paceHint})` : 'Target kreator live tidak diset / sudah tercapai'}>
                          <div className="flex items-center gap-1.5 mb-1">
                            <span className="text-[11px] font-bold text-indigo-900 leading-tight">Kr Live Approve</span>
                          </div>
                          <div className="flex flex-col gap-1">
                            <div className="flex items-end gap-1 leading-none">
                              <span className="font-bold text-pink-600 text-[16px]">{m.totalLiveCreators}</span>
-                             <span className="font-bold text-pink-600/60 text-[11px] mb-[1px]">/ {tgts.targetCreatorLive > 0 ? tgts.targetCreatorLive : '0'}</span>
+                             <span className="font-bold text-pink-600/60 text-[11px] mb-[1px]">/ {tgts.targetCreatorLive > 0 ? tgts.targetCreatorLive : '-'}</span>
                            </div>
                            <div className="text-[9px] text-indigo-700/60 font-medium">N {m.approvedLiveNano} | Mi {m.approvedLiveMicro} | Ma {m.approvedLiveMacro} | Me {m.approvedLiveMega}</div>
                          </div>
