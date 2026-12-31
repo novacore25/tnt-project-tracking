@@ -3015,3 +3015,26 @@ memberi informasi yang saling menguatkan, bukan noise.
      - **`PWS` (ID: 38)**: Plafon Creator disinkronkan dari Rp 65 jt menjadi **Rp 70 jt**.
    - Selalu validasi `vw_campaign_budget_summary` setelah migrasi plafon untuk memastikan tidak ada selisih negatif yang tidak diinginkan.
 
+
+### 3K. Validasi Keranjang Kuning (`anchors`), `tiktok_uid` vs `tiktok_cid`, & Rolling Pacing Bulanan (30–31 Des 2026)
+1. **Jangan tertukar `creators.tiktok_uid` vs `creators.tiktok_cid`:**
+   - `creators.tiktok_cid` (160 baris terisi, format `749...`) adalah **ID Affiliate / Partner Center** — **BUKAN** `author.id` publik TikTok.
+   - `creators.tiktok_uid` (sebelumnya 0 baris) adalah **`author.id` permanen publik TikTok** (contoh `7576348628051756040`). Jangan pernah menimpa `tiktok_cid` dengan `author.id`.
+2. **Ekstraksi Mobile SSR `<script id="api-data">` (terverifikasi dari VPS produksi):**
+   - `IPHONE_UA` mengembalikan `<script id="api-data" type="application/json">` berisi `videoDetail.itemInfo.itemStruct` lengkap:
+     - `anchors[]` (`type: 35` → `extra` JSON array `{ id, keyword }`) → **`product_id` keranjang kuning 100% akurat**.
+     - `author.id` (`tiktok_uid`), `author.uniqueId` (`@username` terbaru), `author.secUid`.
+     - `stats.collectCount` (Saves), `desc` (caption penuh).
+   - **Desktop SSR** dan **halaman profil `@username`** diblokir TikTok dari VPS (hanya balik `1.462 byte` JS-shell). **TikWM** mengembalikan `anchors: null`.
+   - `authorStats.followerCount` di mobile SSR kadang bernilai `0` — jangan pernah menimpa angka follower `> 0`.
+   - `music.is_commerce_music` & `music.isCopyrighted` tidak ada (`undefined`) di payload mobile SSR.
+3. **URL Permanen TikTok (terbukti `HTTP 301`/`200` di VPS):**
+   - `https://www.tiktok.com/share/user/{tiktok_uid}` → selalu `HTTP 301` ke `@username` terbaru.
+   - `https://www.tiktok.com/@_/video/{video_id}` (atau `@username_lama/video/{video_id}`) → `HTTP 200`, selalu mengembalikan `author.id` & `author.uniqueId` terbaru.
+4. **Anti-Duplikat & Guard Salah Input Link saat Auto-Rename:**
+   - Di `updateExistingVideosScrapedMetricsAction`, auto-update `creators.username` + arsip ke `creator_aliases` **hanya boleh** jalan bila `creators.tiktok_uid === author.id`. Saat `tiktok_uid` masih kosong, wajib cocok username/alias dulu.
+   - Video yang sudah ada di `organic_videos` dilewati oleh Sync Metrik Publik (`0 request` ke TikTok).
+   - Dari **21.032** kreator di DB, **6.272** punya minimal 1 video (`videos` / `organic_videos`) yang bisa di-backfill UID 1 req/kreator via `@_/video/{id}`; **14.760** kreator tanpa video hanya bisa diambil via ekstensi browser atau saat nanti upload video.
+5. **Target Bulanan `DailyClient.tsx`:**
+   - Memakai rumus rolling pacing `(Total Target - Realisasi s/d bln N-1) ÷ Sisa Bulan Inklusif s/d end_date` dengan `Set` username unik lintas bulan (bukan `running += m.totalVideoCreators`). Badge UI dijaga ringkas hanya `MONTHLY`.
+
