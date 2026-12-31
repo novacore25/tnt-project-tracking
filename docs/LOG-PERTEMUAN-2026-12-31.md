@@ -71,3 +71,15 @@
 - `npx eslint --rule "react-hooks/rules-of-hooks: error"`: 0 error hook.
 - Migrasi `20261231190000_add_video_anchor_validation.sql`: sudah dijalankan (`ALTER TABLE` sukses di VPS).
 - Semua commit sudah di-push ke `coolify main`.
+
+---
+
+## 5. Monitor VPS & Worker Background `tiktok_uid` (`/activity-log`)
+- **Migration:** `web-app/supabase/migrations/20261231200000_create_vps_job_logs.sql` *(sudah dijalankan di PostgreSQL VPS)*
+- **Perbaikan Akses:** `/activity-log` sebelumnya hanya mengizinkan role `manager` sehingga `executive` terkena "Akses Ditolak". Sekarang dibuka untuk `manager`, `executive`, `admin`, `finance` (selaras dengan `Sidebar.tsx`), dan tombol kontrol worker hanya untuk `manager`, `executive`, `admin`.
+- **Komponen Baru:**
+  - `web-app/src/lib/vpsJobLogger.ts` — logger terpusat ke tabel `vps_job_logs`.
+  - `web-app/src/lib/creatorUidWorker.ts` — worker singleton aman (jeda `1,5–2 dtk/kreator`, auto-cooldown `15 menit` jika 3× limit/CAPTCHA/timeout): backfill `creators.tiktok_uid` via `@_/video/{video_id}` (1 req/kreator) + cek ganti username via `HEAD /share/user/{uid}` (arsip `@lama` ke `creator_aliases`).
+  - `web-app/src/app/api/cron/creator-uid-sync/route.ts` — endpoint API kontrol & cron terjadwal (`Authorization: Bearer <CRON_SECRET>`, tanpa fallback secret literal).
+  - `web-app/src/app/actions/activityActions.ts` — menggabungkan `vps_job_logs` + `video_ai_jobs` + `orders_ingest_batches` ke satu timeline monitor + `recordPublicMetricsSyncLogAction` dari `VideoClient.tsx`.
+  - `web-app/src/app/activity-log/page.tsx` — dashboard Monitor VPS & Activity Log (KPI 24 jam, progress bar backfill `tiktok_uid`, tombol Start/Stop batch, auto-refresh 3 dtk saat aktif, filter jenis/status, accordion terminal log + tombol Salin Log, dan tab Riwayat Audit User).

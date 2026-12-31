@@ -38,6 +38,7 @@ import {
   analyzeSingleVideoAiAction,
 } from "@/app/actions/videoAiActions";
 import type { VideoAiInsightRow } from "@/lib/videoAiWorker";
+import { recordPublicMetricsSyncLogAction } from "@/app/actions/activityActions";
 import * as XLSX from "xlsx";
 
 const extractGDriveId = (url: string) => {
@@ -2529,6 +2530,7 @@ export default function CampaignVideoPage({
       anchorProducts?: AnchorProductItem[] | null;
     };
     let pendingUpdates: PendingMetricUpdate[] = [];
+    const collectedVpsLogs: Array<{ id: string; timestamp?: string; status: string; username?: string; reason: string }> = [];
 
     const appendSyncLogs = (entries: Array<{
       id: string;
@@ -2542,6 +2544,9 @@ export default function CampaignVideoPage({
       reason: string;
     }>) => {
       if (entries.length === 0) return;
+      for (const e of entries) {
+        collectedVpsLogs.push({ id: e.id, timestamp: e.timestamp, status: e.status, username: e.username, reason: e.reason });
+      }
       setSyncLogs(prev => [...prev, ...entries]);
     };
 
@@ -2571,6 +2576,25 @@ export default function CampaignVideoPage({
               ? (res as any).authorWarnings.map((w: any) => [Number(w.videoDbId), String(w.message)])
               : []
           );
+
+          for (const b of batchToSave) {
+            const cEntry = collectedVpsLogs.find((x) => x.id === b.logId);
+            if (!cEntry) continue;
+            if (skippedIdSet.has(b.videoDbId)) {
+              cEntry.status = 'skipped';
+              cEntry.reason = 'Dilewati saat simpan DB: video sudah terkoneksi laporan resmi TikTok (organic_videos)';
+            } else {
+              const renamed = renamedMap.get(b.videoDbId);
+              const authorWarn = authorWarnMap.get(b.videoDbId);
+              const extraNote = renamed
+                ? ` | 🔁 RENAME @${renamed.oldUsername} → @${renamed.newUsername}`
+                : authorWarn
+                  ? ` | ⚠️ ${authorWarn}`
+                  : '';
+              cEntry.status = 'success';
+              cEntry.reason = `${cEntry.reason.replace(' (menunggu simpan DB)', '')} -> Tersimpan ke DB${extraNote}`;
+            }
+          }
 
           setSyncLogs(prev => prev.map(entry => {
             if (!batchLogIds.has(entry.id)) return entry;
@@ -2623,6 +2647,13 @@ export default function CampaignVideoPage({
         } else {
           totalFailed += batchToSave.length;
           const dbErr = res.error || 'Gagal menyimpan batch ke database';
+          for (const b of batchToSave) {
+            const cEntry = collectedVpsLogs.find((x) => x.id === b.logId);
+            if (!cEntry) continue;
+            cEntry.status = 'failed';
+            cEntry.reason = `${cEntry.reason.replace(' (menunggu simpan DB)', '')} | Gagal simpan DB: ${dbErr}`;
+          }
+
           setSyncLogs(prev => prev.map(entry => {
             if (!batchLogIds.has(entry.id)) return entry;
             return {
@@ -2829,6 +2860,22 @@ export default function CampaignVideoPage({
       if (totalFailed > 0) {
         setSyncLogOpen(true);
       }
+      // Catat ringkasan & log ke /activity-log (Monitor VPS terpusat)
+      recordPublicMetricsSyncLogAction({
+        campaignId,
+        campaignName: campaign?.nama || `Campaign #${campaignId}`,
+        totalTarget: targets.length,
+        updated: totalUpdated,
+        skipped: totalSkipped,
+        failed: totalFailed,
+        stoppedEarly,
+        logs: collectedVpsLogs.map((l) => ({
+          timestamp: l.timestamp,
+          status: l.status,
+          username: l.username,
+          reason: l.reason,
+        })),
+      }).catch(() => {});
       await fetchApprovedCreators(0, true);
     }
   };
