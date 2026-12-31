@@ -121,7 +121,10 @@ export async function getInternalVideoData(campaignId: number, searchKeyword: st
               'scraped_shares', v.scraped_shares,
               'scraped_duration', v.scraped_duration,
               'scraped_post_time', v.scraped_post_time,
-              'scraped_at', v.scraped_at
+              'scraped_at', v.scraped_at,
+              'scraped_anchor_products', v.scraped_anchor_products,
+              'scraped_anchor_checked_at', v.scraped_anchor_checked_at,
+              'scraped_collect_count', v.scraped_collect_count
             ) ORDER BY v.urutan ASC)
             FROM videos v WHERE v.campaign_creator_id = cc.id
           ) as videos

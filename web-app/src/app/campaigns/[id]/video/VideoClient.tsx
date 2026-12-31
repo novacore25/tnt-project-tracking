@@ -85,6 +85,56 @@ function resolveVideoDisplayMetrics(v: any, vStats: any[], dynamicContentUid: st
   };
 }
 
+interface AnchorProductItem {
+  id: string;
+  title: string;
+}
+
+type AnchorValidationStatus = 'official' | 'matched' | 'mismatch' | 'no_anchor' | 'unchecked';
+
+/**
+ * Validasi keranjang kuning (product_id):
+ * 1. Jika video sudah ada di data resmi TikTok (`organic_videos`) campaign ini -> otomatis dianggap cocok (0 request).
+ * 2. Jika belum ada, gunakan hasil cek `scraped_anchor_products` dari Sync Metrik Publik.
+ */
+function resolveVideoAnchorValidation(
+  v: any,
+  resolvedMetrics: ReturnType<typeof resolveVideoDisplayMetrics>,
+  campaignSkuProductIdSet: Set<string>
+): {
+  status: AnchorValidationStatus;
+  matched: AnchorProductItem[];
+  mismatched: AnchorProductItem[];
+} {
+  if (resolvedMetrics.isOfficialOrganic) {
+    return { status: 'official', matched: [], mismatched: [] };
+  }
+  const statPid = resolvedMetrics.matchingStat?.product_id ? String(resolvedMetrics.matchingStat.product_id).trim() : '';
+  if (statPid && (campaignSkuProductIdSet.size === 0 || campaignSkuProductIdSet.has(statPid))) {
+    return { status: 'official', matched: [{ id: statPid, title: statPid }], mismatched: [] };
+  }
+  if (!v?.scraped_anchor_checked_at) {
+    return { status: 'unchecked', matched: [], mismatched: [] };
+  }
+  const rawAnchors: AnchorProductItem[] = Array.isArray(v?.scraped_anchor_products)
+    ? v.scraped_anchor_products
+        .filter((a: any) => a && a.id)
+        .map((a: any) => ({ id: String(a.id).trim(), title: String(a.title || a.id).trim() }))
+    : [];
+  if (rawAnchors.length === 0) {
+    return { status: 'no_anchor', matched: [], mismatched: [] };
+  }
+  if (campaignSkuProductIdSet.size === 0) {
+    return { status: 'matched', matched: rawAnchors, mismatched: [] };
+  }
+  const matched = rawAnchors.filter(a => campaignSkuProductIdSet.has(a.id));
+  const mismatched = rawAnchors.filter(a => !campaignSkuProductIdSet.has(a.id));
+  if (matched.length > 0) {
+    return { status: 'matched', matched, mismatched };
+  }
+  return { status: 'mismatch', matched: [], mismatched };
+}
+
 const extractCampaignSnapshot = (creator: any, campaignCreatedAt?: string) => {
   const snaps = creator?.creator_snapshots || [];
   if (snaps.length === 0) return {};
@@ -371,6 +421,7 @@ export default function CampaignVideoPage({
   const [filterSow, setFilterSow] = useState('all');
   const [filterSales, setFilterSales] = useState('all');
   const [filterSku, setFilterSku] = useState('all');
+  const [filterAnchorStatus, setFilterAnchorStatus] = useState<'all' | 'mismatch' | 'no_anchor' | 'matched' | 'unchecked'>('all');
   const [filterConcept, setFilterConcept] = useState('');
   const [sortBy, setSortBy] = useState('latest_post');
   const [expandedGroups, setExpandedGroups] = useState<Set<number>>(new Set());
@@ -550,12 +601,12 @@ export default function CampaignVideoPage({
     setClientPage(1);
     const timer = setTimeout(() => setIsFiltering(false), 300);
     return () => clearTimeout(timer);
-  }, [debouncedSearch, filterSow, filterSales, filterSku, filterConcept, sortBy, viewMode, filterDraftApproval, filterDraftLink, filterDraftTiktok, postDateStart, postDateEnd]);
+  }, [debouncedSearch, filterSow, filterSales, filterSku, filterAnchorStatus, filterConcept, sortBy, viewMode, filterDraftApproval, filterDraftLink, filterDraftTiktok, postDateStart, postDateEnd]);
   const CLIENT_PAGE_SIZE = 50;
 
   useEffect(() => {
     setClientPage(1);
-  }, [filterSow, filterSales, filterSku, filterConcept, sortBy, debouncedSearch, viewMode, filterDraftApproval, filterDraftLink, filterDraftTiktok, postDateStart, postDateEnd]);
+  }, [filterSow, filterSales, filterSku, filterAnchorStatus, filterConcept, sortBy, debouncedSearch, viewMode, filterDraftApproval, filterDraftLink, filterDraftTiktok, postDateStart, postDateEnd]);
   
   const toggleGroup = (id: number) => {
     setExpandedGroups(prev => {
@@ -1651,6 +1702,30 @@ export default function CampaignVideoPage({
        });
     }
 
+    const campSkuIds = new Set<string>(
+      (skus || [])
+        .filter((s: any) => s.campaign_id === campaignId && s.product_id)
+        .map((s: any) => String(s.product_id).trim())
+    );
+
+    if (filterAnchorStatus !== 'all') {
+       data = data.filter(cc => {
+          let creatorVideos = localVideos.filter(v => v.campaign_creator_id === cc.id);
+          if (creatorVideos.length === 0 && cc.videos && cc.videos.length > 0) {
+             creatorVideos = cc.videos;
+          }
+          return creatorVideos.some(v => {
+             if (!v?.link_video || !String(v.link_video).includes('tiktok.com')) return false;
+             const match = String(v.link_video).match(/video\/(\d+)/);
+             const dynUid = match ? match[1] : v.content_uid;
+             const rm = resolveVideoDisplayMetrics(v, cc._videoStats || [], dynUid);
+             const av = resolveVideoAnchorValidation(v, rm, campSkuIds);
+             if (filterAnchorStatus === 'matched') return av.status === 'official' || av.status === 'matched';
+             return av.status === filterAnchorStatus;
+          });
+       });
+    }
+
     if (filterConcept) {
        data = data.filter(cc => {
           let creatorVideos = localVideos.filter(v => v.campaign_creator_id === cc.id);
@@ -1703,7 +1778,7 @@ export default function CampaignVideoPage({
     }
 
     return { data, metricsMap };
-  }, [listingData, localVideos, skus, campaignId, filterSow, filterSales, filterSku, filterConcept, sortBy, isCreatorVisible]);
+  }, [listingData, localVideos, skus, campaignId, filterSow, filterSales, filterSku, filterAnchorStatus, filterConcept, sortBy, isCreatorVisible]);
 
   const { data: finalListingData, metricsMap } = processedListingData;
   const visibleData = finalListingData.slice(0, clientPage * CLIENT_PAGE_SIZE);
@@ -1786,6 +1861,13 @@ export default function CampaignVideoPage({
           effectivePostTime = extractTikTokUploadDate(dynamicContentUid);
         }
 
+        const campSkuIdsForVid = new Set<string>(
+          (skus || [])
+            .filter((s: any) => s.campaign_id === campaignId && s.product_id)
+            .map((s: any) => String(s.product_id).trim())
+        );
+        const anchorValidation = resolveVideoAnchorValidation(v, resolvedMetrics, campSkuIdsForVid);
+
         allVids.push({
            ...v,
            concept: cleanConcept,
@@ -1803,6 +1885,7 @@ export default function CampaignVideoPage({
            vidShares: resolvedMetrics.shares,
            vidDurationStr: resolvedMetrics.durationStr,
            isPublicFallback: resolvedMetrics.isPublicFallback,
+           anchorValidation,
            rpm,
            hasContentUid,
            dynamicContentUid
@@ -1874,6 +1957,14 @@ export default function CampaignVideoPage({
        });
     }
 
+    if (filterAnchorStatus !== 'all') {
+       allVids = allVids.filter(v => {
+          const st = v.anchorValidation?.status || 'unchecked';
+          if (filterAnchorStatus === 'matched') return st === 'official' || st === 'matched';
+          return st === filterAnchorStatus;
+       });
+    }
+
     if (filterConcept) {
        allVids = allVids.filter(v => doesVideoMatchConcept(v.concept, filterConcept, masterConcepts, v.sku_id));
     }
@@ -1910,7 +2001,7 @@ export default function CampaignVideoPage({
     }
 
     return allVids;
-  }, [localVideos, initialVideos, listingData, metricsMap, debouncedSearch, filterSow, filterSales, filterSku, filterConcept, sortBy, isCreatorVisible, skus, postDateStart, postDateEnd]);
+  }, [localVideos, initialVideos, listingData, metricsMap, debouncedSearch, filterSow, filterSales, filterSku, filterAnchorStatus, filterConcept, sortBy, isCreatorVisible, skus, postDateStart, postDateEnd]);
 
   const visibleVideosData = processedVideosData.slice(0, clientPage * CLIENT_PAGE_SIZE);
   const hasMoreVideosClient = processedVideosData.length > visibleVideosData.length;
@@ -2322,7 +2413,7 @@ export default function CampaignVideoPage({
         contentUid: resolvedUid || null
       };
       allUnconnectedTargets.push(item);
-      if (!v.scraped_at || !v.scraped_post_time) {
+      if (!v.scraped_at || !v.scraped_post_time || !v.scraped_anchor_checked_at) {
         unscrapedTargets.push(item);
       }
     }
@@ -2429,8 +2520,11 @@ export default function CampaignVideoPage({
       scrapedLikes: number;
       scrapedComments: number;
       scrapedShares: number;
+      scrapedCollectCount?: number;
       scrapedDuration?: string | null;
       scrapedPostTime?: string | null;
+      anchorChecked?: boolean;
+      anchorProducts?: AnchorProductItem[] | null;
     };
     let pendingUpdates: PendingMetricUpdate[] = [];
 
@@ -2499,8 +2593,11 @@ export default function CampaignVideoPage({
               scraped_likes: patch.scrapedLikes,
               scraped_comments: patch.scrapedComments,
               scraped_shares: patch.scrapedShares,
+              scraped_collect_count: Math.max(Number(patch.scrapedCollectCount || 0), Number(v.scraped_collect_count || 0)),
               scraped_duration: patch.scrapedDuration ?? v.scraped_duration,
               scraped_post_time: patch.scrapedPostTime ?? v.scraped_post_time,
+              scraped_anchor_products: patch.anchorChecked ? (patch.anchorProducts ?? []) : v.scraped_anchor_products,
+              scraped_anchor_checked_at: patch.anchorChecked ? nowIso : v.scraped_anchor_checked_at,
               scraped_at: nowIso
             };
           }));
@@ -2591,6 +2688,33 @@ export default function CampaignVideoPage({
                 ? new Date(m.postTime).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })
                 : 'Tgl kosong';
 
+              const anchorProducts: AnchorProductItem[] = Array.isArray(m.anchorProducts)
+                ? m.anchorProducts
+                    .filter((a: any) => a && a.id)
+                    .map((a: any) => ({ id: String(a.id).trim(), title: String(a.title || a.id).trim() }))
+                : [];
+              const anchorChecked = Boolean(m.anchorChecked);
+              const campSkuSetLog = new Set<string>(
+                (skus || [])
+                  .filter((s: any) => s.campaign_id === campaignId && s.product_id)
+                  .map((s: any) => String(s.product_id).trim())
+              );
+              let anchorLogText = '';
+              if (anchorChecked) {
+                if (anchorProducts.length === 0) {
+                  anchorLogText = ' | Keranjang: KOSONG';
+                } else if (campSkuSetLog.size > 0) {
+                  const matchedCnt = anchorProducts.filter(a => campSkuSetLog.has(a.id)).length;
+                  if (matchedCnt > 0) {
+                    anchorLogText = ` | Keranjang: COCOK (${matchedCnt}/${anchorProducts.length})`;
+                  } else {
+                    anchorLogText = ` | SALAH PRODUK: ${anchorProducts.map(a => a.title).slice(0, 2).join(', ')}`;
+                  }
+                } else {
+                  anchorLogText = ` | Keranjang: ${anchorProducts.length} produk`;
+                }
+              }
+
               pendingUpdates.push({
                 logId,
                 videoDbId: target.videoDbId,
@@ -2599,8 +2723,11 @@ export default function CampaignVideoPage({
                 scrapedLikes: Number(m.likes || 0),
                 scrapedComments: Number(m.comments || 0),
                 scrapedShares: Number(m.shares || 0),
+                scrapedCollectCount: Number(m.collectCount || 0),
                 scrapedDuration: m.durationStr || null,
-                scrapedPostTime: m.postTime || null
+                scrapedPostTime: m.postTime || null,
+                anchorChecked,
+                anchorProducts: anchorChecked ? anchorProducts : null
               });
               chunkLogs.push({
                 id: logId,
@@ -2611,7 +2738,7 @@ export default function CampaignVideoPage({
                 linkUrl: target.linkUrl,
                 status: 'pending_save',
                 source: data.metricsSource || 'tiktok',
-                reason: `Views ${Number(m.views || 0).toLocaleString('id-ID')} | Likes ${Number(m.likes || 0).toLocaleString('id-ID')} | Komen ${Number(m.comments || 0).toLocaleString('id-ID')} | Share ${Number(m.shares || 0).toLocaleString('id-ID')}${m.durationStr ? ` | Durasi ${m.durationStr}` : ''} | Post ${postStr} (menunggu simpan DB)`
+                reason: `Views ${Number(m.views || 0).toLocaleString('id-ID')} | Likes ${Number(m.likes || 0).toLocaleString('id-ID')} | Komen ${Number(m.comments || 0).toLocaleString('id-ID')} | Share ${Number(m.shares || 0).toLocaleString('id-ID')}${m.durationStr ? ` | Durasi ${m.durationStr}` : ''} | Post ${postStr}${anchorLogText} (menunggu simpan DB)`
               });
             } catch (err: any) {
               totalFailed += 1;
@@ -3529,6 +3656,20 @@ export default function CampaignVideoPage({
                         </select>
                      </div>
                      <div className="space-y-2">
+                        <label className="text-xs font-semibold text-text-soft">Keranjang Kuning</label>
+                        <select
+                          className="select w-full max-w-[190px]"
+                          value={filterAnchorStatus}
+                          onChange={e => setFilterAnchorStatus(e.target.value as any)}
+                        >
+                           <option value="all">Semua Status Keranjang</option>
+                           <option value="mismatch">🚨 Salah Produk</option>
+                           <option value="no_anchor">⚪ Tanpa Keranjang</option>
+                           <option value="matched">✅ Cocok (TikTok / Sync)</option>
+                           <option value="unchecked">Belum Dicek</option>
+                        </select>
+                     </div>
+                     <div className="space-y-2">
                         <label className="text-xs font-semibold text-text-soft">Filter Konsep</label>
                         <select className="select w-full max-w-[150px]" value={filterConcept} onChange={e => setFilterConcept(e.target.value)}>
                            <option value="">Semua Konsep</option>
@@ -3943,6 +4084,52 @@ export default function CampaignVideoPage({
                                         </p>
                                       </div>
                                     )}
+                                    {hasContentUid && (() => {
+                                      const campSkuSetBadge = new Set<string>(
+                                        (skus || [])
+                                          .filter((s: any) => s.campaign_id === campaignId && s.product_id)
+                                          .map((s: any) => String(s.product_id).trim())
+                                      );
+                                      const anchorVal = resolveVideoAnchorValidation(v, resolvedCreatorMetrics, campSkuSetBadge);
+                                      if (anchorVal.status === 'official') {
+                                        return (
+                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold w-fit">
+                                            ✅ Produk Cocok (Data TikTok)
+                                          </span>
+                                        );
+                                      }
+                                      if (anchorVal.status === 'matched') {
+                                        return (
+                                          <span
+                                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold w-fit"
+                                            title={`Produk cocok: ${anchorVal.matched.map(a => `${a.title} (${a.id})`).join(', ')}`}
+                                          >
+                                            ✅ Keranjang Cocok ({anchorVal.matched.length})
+                                          </span>
+                                        );
+                                      }
+                                      if (anchorVal.status === 'mismatch') {
+                                        return (
+                                          <span
+                                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-300 text-[10px] font-bold w-fit max-w-full truncate"
+                                            title={`Produk nyasar: ${anchorVal.mismatched.map(a => `${a.title} (${a.id})`).join(', ')}`}
+                                          >
+                                            🚨 Salah Produk: {anchorVal.mismatched[0]?.title || anchorVal.mismatched[0]?.id}
+                                          </span>
+                                        );
+                                      }
+                                      if (anchorVal.status === 'no_anchor') {
+                                        return (
+                                          <span
+                                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-semibold w-fit"
+                                            title="Hasil Sync Metrik Publik: video tidak menautkan produk keranjang kuning"
+                                          >
+                                            ⚪ Tanpa Keranjang
+                                          </span>
+                                        );
+                                      }
+                                      return null;
+                                    })()}
                                     {hasContentUid && (
                                       <div className="mt-2 space-y-1">
                                         {isPublicFallback && (
@@ -4318,6 +4505,35 @@ export default function CampaignVideoPage({
                             <CheckCircle2 className="w-3 h-3 shrink-0" />
                             Terkunci otomatis dari TikTok
                           </p>
+                        )}
+                        {v.anchorValidation?.status === 'official' && !v.is_product_locked && (
+                          <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
+                            ✅ Produk Cocok (Data TikTok)
+                          </span>
+                        )}
+                        {v.anchorValidation?.status === 'matched' && (
+                          <span
+                            className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold"
+                            title={`Produk cocok: ${v.anchorValidation.matched.map((a: AnchorProductItem) => `${a.title} (${a.id})`).join(', ')}`}
+                          >
+                            ✅ Keranjang Cocok ({v.anchorValidation.matched.length})
+                          </span>
+                        )}
+                        {v.anchorValidation?.status === 'mismatch' && (
+                          <span
+                            className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-300 text-[10px] font-bold max-w-[210px] truncate"
+                            title={`Produk nyasar: ${v.anchorValidation.mismatched.map((a: AnchorProductItem) => `${a.title} (${a.id})`).join(', ')}`}
+                          >
+                            🚨 Salah Produk: {v.anchorValidation.mismatched[0]?.title || v.anchorValidation.mismatched[0]?.id}
+                          </span>
+                        )}
+                        {v.anchorValidation?.status === 'no_anchor' && (
+                          <span
+                            className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-semibold"
+                            title="Hasil Sync Metrik Publik: video tidak menautkan produk keranjang kuning"
+                          >
+                            ⚪ Tanpa Keranjang
+                          </span>
                         )}
                       </td>
                       <td className="p-4 align-top">

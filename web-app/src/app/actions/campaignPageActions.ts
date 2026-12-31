@@ -879,6 +879,9 @@ export async function ensureVideoColumns() {
         ALTER TABLE videos ADD COLUMN IF NOT EXISTS scraped_duration text;
         ALTER TABLE videos ADD COLUMN IF NOT EXISTS scraped_post_time timestamptz;
         ALTER TABLE videos ADD COLUMN IF NOT EXISTS scraped_at timestamptz;
+        ALTER TABLE videos ADD COLUMN IF NOT EXISTS scraped_anchor_products jsonb;
+        ALTER TABLE videos ADD COLUMN IF NOT EXISTS scraped_anchor_checked_at timestamptz;
+        ALTER TABLE videos ADD COLUMN IF NOT EXISTS scraped_collect_count bigint DEFAULT 0;
       EXCEPTION
         WHEN OTHERS THEN NULL;
       END $$;
@@ -1891,8 +1894,11 @@ export async function updateExistingVideosScrapedMetricsAction(
     scrapedLikes: number;
     scrapedComments: number;
     scrapedShares: number;
+    scrapedCollectCount?: number;
     scrapedDuration?: string | null;
     scrapedPostTime?: string | null;
+    anchorChecked?: boolean;
+    anchorProducts?: Array<{ id: string; title: string }> | null;
   }>
 ) {
   try {
@@ -1949,8 +1955,19 @@ export async function updateExistingVideosScrapedMetricsAction(
         const sLikes = Math.max(0, Math.round(Number(u.scrapedLikes) || 0));
         const sComments = Math.max(0, Math.round(Number(u.scrapedComments) || 0));
         const sShares = Math.max(0, Math.round(Number(u.scrapedShares) || 0));
+        const sCollect = Math.max(0, Math.round(Number(u.scrapedCollectCount) || 0));
         const sDuration = u.scrapedDuration ? String(u.scrapedDuration).trim() : null;
         const sPostTime = u.scrapedPostTime ? String(u.scrapedPostTime).trim() : null;
+        const hasAnchorCheck = Boolean(u.anchorChecked);
+        const anchorJson = hasAnchorCheck
+          ? JSON.stringify(
+              Array.isArray(u.anchorProducts)
+                ? u.anchorProducts
+                    .filter((a) => a && typeof a.id === 'string' && /^\d{15,22}$/.test(a.id.trim()))
+                    .map((a) => ({ id: a.id.trim(), title: String(a.title || a.id).trim() }))
+                : []
+            )
+          : null;
 
         await tx.execute(sql`
           UPDATE videos v
@@ -1959,8 +1976,11 @@ export async function updateExistingVideosScrapedMetricsAction(
             scraped_likes = ${sLikes},
             scraped_comments = ${sComments},
             scraped_shares = ${sShares},
+            scraped_collect_count = GREATEST(${sCollect}, COALESCE(v.scraped_collect_count, 0)),
             scraped_duration = COALESCE(${sDuration}, v.scraped_duration),
             scraped_post_time = COALESCE(${sPostTime ? sql`${sPostTime}::timestamptz` : sql`NULL`}, v.scraped_post_time),
+            scraped_anchor_products = CASE WHEN ${hasAnchorCheck} THEN ${anchorJson}::jsonb ELSE v.scraped_anchor_products END,
+            scraped_anchor_checked_at = CASE WHEN ${hasAnchorCheck} THEN NOW() ELSE v.scraped_anchor_checked_at END,
             scraped_at = NOW()
           FROM campaign_creators cc
           WHERE v.campaign_creator_id = cc.id

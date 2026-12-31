@@ -150,15 +150,23 @@ function isValidTikTokUrl(url: string): boolean {
   }
 }
 
+export interface TikTokAnchorProduct {
+  id: string;
+  title: string;
+}
+
 export interface TikTokPublicMetrics {
   username: string | null;
   views: number;
   likes: number;
   comments: number;
   shares: number;
+  collectCount?: number;
   durationSec: number;
   durationStr: string | null;
   postTime: string | null;
+  anchorChecked?: boolean;
+  anchorProducts?: TikTokAnchorProduct[];
 }
 
 function formatDurationSeconds(rawSec: unknown): { durationSec: number; durationStr: string | null } {
@@ -303,6 +311,89 @@ async function fetchTikTokHtmlMetadata(
       return { metrics: null, error: 'TikTok HTML: respons kosong' };
     }
 
+    // 1. Jalur utama presisi tinggi: parse <script id="api-data" type="application/json">
+    // Dari tes produksi VPS (31 Des 2026), TikTok Mobile SSR selalu menyertakan itemStruct
+    // beserta `anchors[]` (type 35 -> extra[] berisi `id` product_id + `keyword` nama produk).
+    const apiDataMatch = html.match(/<script id="api-data" type="application\/json">([\s\S]*?)<\/script>/);
+    if (apiDataMatch?.[1]) {
+      try {
+        const apiData = JSON.parse(apiDataMatch[1]);
+        const item =
+          apiData?.videoDetail?.itemInfo?.itemStruct ||
+          apiData?.itemDetail?.itemInfo?.itemStruct ||
+          null;
+        if (item && typeof item === 'object') {
+          const stats = item.stats || item.statsV2 || {};
+          const views = Math.max(0, Math.round(Number(stats.playCount) || 0));
+          const likes = Math.max(0, Math.round(Number(stats.diggCount) || 0));
+          const comments = Math.max(0, Math.round(Number(stats.commentCount) || 0));
+          const shares = Math.max(0, Math.round(Number(stats.shareCount) || 0));
+          const collectCount = Math.max(0, Math.round(Number(stats.collectCount) || 0));
+          const rawDur = item.video?.duration ?? item.duration ?? 0;
+          const rawCt = item.createTime ?? 0;
+          const username =
+            typeof item.author?.uniqueId === 'string' && item.author.uniqueId.trim()
+              ? item.author.uniqueId.toLowerCase().trim()
+              : null;
+
+          // Ekstrak seluruh product_id keranjang kuning (TikTok Shop anchor) tanpa duplikat
+          const anchorMap = new Map<string, TikTokAnchorProduct>();
+          const rawAnchors = Array.isArray(item.anchors) ? item.anchors : [];
+          for (const anc of rawAnchors) {
+            if (!anc || typeof anc !== 'object') continue;
+            // Format A: anchor.type === 35 dengan extra berisi JSON string array produk
+            if (anc.extra) {
+              let parsedExtra: any = anc.extra;
+              if (typeof anc.extra === 'string') {
+                try {
+                  parsedExtra = JSON.parse(anc.extra);
+                } catch {
+                  parsedExtra = null;
+                }
+              }
+              if (Array.isArray(parsedExtra)) {
+                for (const ex of parsedExtra) {
+                  const rawId = ex?.id ? String(ex.id).trim() : '';
+                  if (/^\d{15,22}$/.test(rawId) && !anchorMap.has(rawId)) {
+                    const title = String(ex?.keyword || ex?.title || rawId).trim();
+                    anchorMap.set(rawId, { id: rawId, title });
+                  }
+                }
+              }
+            }
+            // Format B: anchor.type === 33 langsung membawa id product_id
+            const directId = anc.id ? String(anc.id).trim() : '';
+            if (/^\d{15,22}$/.test(directId) && !anchorMap.has(directId)) {
+              const title = String(anc.keyword || anc.title || directId).trim();
+              anchorMap.set(directId, { id: directId, title });
+            }
+          }
+
+          if (views > 0 || likes > 0 || Number(rawCt) > 0 || item.stats) {
+            const { durationSec, durationStr } = formatDurationSeconds(rawDur);
+            return {
+              metrics: {
+                username,
+                views,
+                likes,
+                comments,
+                shares,
+                collectCount,
+                durationSec,
+                durationStr,
+                postTime: toIsoPostTime(rawCt),
+                anchorChecked: true,
+                anchorProducts: Array.from(anchorMap.values()),
+              },
+            };
+          }
+        }
+      } catch {
+        // Fallback ke regex parsing di bawah jika JSON api-data tidak valid
+      }
+    }
+
+    // 2. Fallback regex jika struktur <script id="api-data"> tidak ditemukan
     // Bidik blok JSON item milik videoId target agar tidak tertukar video rekomendasi lain di halaman
     let itemBlock = html;
     if (targetContentId) {
