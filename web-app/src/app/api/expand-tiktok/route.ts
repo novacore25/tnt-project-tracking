@@ -157,6 +157,7 @@ export interface TikTokAnchorProduct {
 
 export interface TikTokPublicMetrics {
   username: string | null;
+  authorUid?: string | null;
   views: number;
   likes: number;
   comments: number;
@@ -335,6 +336,8 @@ async function fetchTikTokHtmlMetadata(
             typeof item.author?.uniqueId === 'string' && item.author.uniqueId.trim()
               ? item.author.uniqueId.toLowerCase().trim()
               : null;
+          const rawAuthorId = item.author?.id ? String(item.author.id).trim() : '';
+          const authorUid = /^\d{10,24}$/.test(rawAuthorId) ? rawAuthorId : null;
 
           // Ekstrak seluruh product_id keranjang kuning (TikTok Shop anchor) tanpa duplikat
           const anchorMap = new Map<string, TikTokAnchorProduct>();
@@ -374,6 +377,7 @@ async function fetchTikTokHtmlMetadata(
             return {
               metrics: {
                 username,
+                authorUid,
                 views,
                 likes,
                 comments,

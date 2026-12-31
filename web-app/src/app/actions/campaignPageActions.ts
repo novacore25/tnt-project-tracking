@@ -1890,6 +1890,8 @@ export async function updateExistingVideosScrapedMetricsAction(
   updates: Array<{
     videoDbId: number;
     contentUid?: string | null;
+    authorUid?: string | null;
+    authorUsername?: string | null;
     scrapedViews: number;
     scrapedLikes: number;
     scrapedComments: number;
@@ -1992,10 +1994,189 @@ export async function updateExistingVideosScrapedMetricsAction(
       }
     });
 
+    const uidFilledCount = { value: 0 };
+    const renamedCreators: Array<{ videoDbId: number; creatorId: number; oldUsername: string; newUsername: string; tiktokUid: string }> = [];
+    const authorWarnings: Array<{ videoDbId: number; message: string }> = [];
+
+    // Sinkronisasi permanen creators.tiktok_uid & riwayat ganti username (creator_aliases)
+    // Dijalankan terpisah setelah transaksi metrik video selesai agar tidak pernah membatalkan simpan metrik.
+    for (const u of updates) {
+      const videoDbId = Number(u.videoDbId);
+      if (!updatedVideoIds.includes(videoDbId)) continue;
+      const authorUid = u.authorUid ? String(u.authorUid).trim() : '';
+      const authorUsername = u.authorUsername ? String(u.authorUsername).trim().toLowerCase() : '';
+      if (!/^\d{10,24}$/.test(authorUid) || !authorUsername || !/^[a-z0-9_.]{1,64}$/.test(authorUsername)) {
+        continue;
+      }
+
+      try {
+        const crRowsRaw = await db.execute(sql`
+          SELECT c.id, c.username, c.tiktok_uid, c.link_account
+          FROM videos v
+          JOIN campaign_creators cc ON v.campaign_creator_id = cc.id
+          JOIN creators c ON cc.creator_id = c.id
+          WHERE v.id = ${videoDbId}
+            AND cc.campaign_id = ${campaignId}
+          LIMIT 1
+        `);
+        const crRows = Array.isArray(crRowsRaw) ? crRowsRaw : ((crRowsRaw as any)?.rows ?? []);
+        const cr = crRows[0];
+        if (!cr?.id) continue;
+
+        const creatorId = Number(cr.id);
+        const currentUsername = String(cr.username || '').trim();
+        const currentLower = currentUsername.toLowerCase();
+        const existingUid = cr.tiktok_uid ? String(cr.tiktok_uid).trim() : '';
+        const shareUrl = `https://www.tiktok.com/share/user/${authorUid}`;
+
+        // Cek apakah authorUid sudah terikat ke creator_id LAIN (cegah duplikat UID)
+        const conflictUidRaw = await db.execute(sql`
+          SELECT id, username FROM creators WHERE tiktok_uid = ${authorUid} AND id <> ${creatorId} LIMIT 1
+        `);
+        const conflictUidRows = Array.isArray(conflictUidRaw) ? conflictUidRaw : ((conflictUidRaw as any)?.rows ?? []);
+        if (conflictUidRows.length > 0) {
+          authorWarnings.push({
+            videoDbId,
+            message: `Link video milik akun @${authorUsername} (UID ${authorUid}) yang sudah terdaftar sebagai @${conflictUidRows[0].username} — cek apakah salah input link`,
+          });
+          continue;
+        }
+
+        if (existingUid) {
+          // Case A: tiktok_uid sudah terisi
+          if (existingUid !== authorUid) {
+            // Link video milik akun TikTok lain -> JANGAN ubah username maupun tiktok_uid!
+            authorWarnings.push({
+              videoDbId,
+              message: `Beda akun TikTok! DB @${currentUsername} (UID ${existingUid}) vs video @${authorUsername} (UID ${authorUid})`,
+            });
+            continue;
+          }
+
+          // Terbukti orang yang sama! Jika username berubah -> catat ke creator_aliases & update creators.username
+          if (authorUsername !== currentLower) {
+            const conflictUnameRaw = await db.execute(sql`
+              SELECT id FROM creators WHERE LOWER(username) = ${authorUsername} AND id <> ${creatorId} LIMIT 1
+            `);
+            const conflictUnameRows = Array.isArray(conflictUnameRaw) ? conflictUnameRaw : ((conflictUnameRaw as any)?.rows ?? []);
+            if (conflictUnameRows.length > 0) {
+              authorWarnings.push({
+                videoDbId,
+                message: `Terdeteksi ganti username @${currentUsername} → @${authorUsername}, tetapi @${authorUsername} sudah dipakai baris kreator lain (ID ${conflictUnameRows[0].id}) — perlu merge manual`,
+              });
+              continue;
+            }
+
+            // 1. Simpan username lama ke riwayat creator_aliases (is_primary = false)
+            await db.execute(sql`
+              INSERT INTO creator_aliases (creator_id, alias_username, is_primary, notes)
+              VALUES (${creatorId}, ${currentLower}, false, ${`Auto-backup sebelum ganti ke @${authorUsername} (UID ${authorUid})`})
+              ON CONFLICT (alias_username) DO UPDATE
+                SET is_primary = false
+                WHERE creator_aliases.creator_id = ${creatorId}
+            `);
+
+            // 2. Pastikan alias baru tercatat sebagai primary (jika belum dimiliki creator lain)
+            const aliasOwnerRaw = await db.execute(sql`
+              SELECT creator_id FROM creator_aliases WHERE LOWER(alias_username) = ${authorUsername} LIMIT 1
+            `);
+            const aliasOwnerRows = Array.isArray(aliasOwnerRaw) ? aliasOwnerRaw : ((aliasOwnerRaw as any)?.rows ?? []);
+            if (aliasOwnerRows.length === 0) {
+              await db.execute(sql`
+                INSERT INTO creator_aliases (creator_id, alias_username, is_primary, notes)
+                VALUES (${creatorId}, ${authorUsername}, true, ${`Auto-rename dari @${currentUsername} (UID ${authorUid})`})
+              `);
+            } else if (Number(aliasOwnerRows[0].creator_id) === creatorId) {
+              await db.execute(sql`
+                UPDATE creator_aliases
+                SET is_primary = true
+                WHERE creator_id = ${creatorId} AND LOWER(alias_username) = ${authorUsername}
+              `);
+            }
+
+            // 3. Update username utama & link permanen /share/user/{uid}
+            await db.execute(sql`
+              UPDATE creators
+              SET
+                username = ${authorUsername},
+                link_account = ${shareUrl},
+                last_updated_by = 'Sync Metrik Publik (tiktok_uid)',
+                last_updated_at = NOW()
+              WHERE id = ${creatorId}
+            `);
+
+            renamedCreators.push({
+              videoDbId,
+              creatorId,
+              oldUsername: currentUsername,
+              newUsername: authorUsername,
+              tiktokUid: authorUid,
+            });
+          } else if (!cr.link_account || !String(cr.link_account).includes('/share/user/')) {
+            await db.execute(sql`
+              UPDATE creators SET link_account = ${shareUrl} WHERE id = ${creatorId}
+            `);
+          }
+        } else {
+          // Case B: tiktok_uid masih kosong -> hanya isi jika username cocok (atau cocok alias milik kreator ini)
+          let matchedOwnAlias = authorUsername === currentLower;
+          if (!matchedOwnAlias) {
+            const aliasMatchRaw = await db.execute(sql`
+              SELECT 1 FROM creator_aliases WHERE creator_id = ${creatorId} AND LOWER(alias_username) = ${authorUsername} LIMIT 1
+            `);
+            const aliasMatchRows = Array.isArray(aliasMatchRaw) ? aliasMatchRaw : ((aliasMatchRaw as any)?.rows ?? []);
+            matchedOwnAlias = aliasMatchRows.length > 0;
+          }
+
+          if (!matchedOwnAlias) {
+            authorWarnings.push({
+              videoDbId,
+              message: `Username beda & UID belum tersimpan: DB @${currentUsername} vs video @${authorUsername} (UID ${authorUid}) — cek manual apakah ganti nama atau salah link`,
+            });
+            continue;
+          }
+
+          await db.execute(sql`
+            UPDATE creators
+            SET
+              tiktok_uid = ${authorUid},
+              link_account = CASE
+                WHEN link_account IS NULL OR TRIM(link_account) = '' OR link_account NOT LIKE '%/share/user/%'
+                  THEN ${shareUrl}
+                ELSE link_account
+              END,
+              last_updated_at = NOW()
+            WHERE id = ${creatorId}
+              AND (tiktok_uid IS NULL OR TRIM(tiktok_uid) = '')
+          `);
+
+          // Pastikan username aktif tersimpan di creator_aliases sebagai primary jika belum ada
+          await db.execute(sql`
+            INSERT INTO creator_aliases (creator_id, alias_username, is_primary, notes)
+            VALUES (${creatorId}, ${currentLower}, true, ${`Auto-bind tiktok_uid ${authorUid}`})
+            ON CONFLICT (alias_username) DO NOTHING
+          `);
+
+          uidFilledCount.value++;
+        }
+      } catch (crErr: any) {
+        console.error('Auto-sync tiktok_uid error:', { videoDbId, err: crErr?.message });
+      }
+    }
+
     revalidatePath(`/campaigns/${campaignId}/video`);
     revalidatePath(`/campaigns/${campaignId}/performa`);
 
-    return { success: true, updatedCount, skippedConnectedCount, updatedVideoIds, skippedVideoIds };
+    return {
+      success: true,
+      updatedCount,
+      skippedConnectedCount,
+      updatedVideoIds,
+      skippedVideoIds,
+      uidFilledCount: uidFilledCount.value,
+      renamedCreators,
+      authorWarnings,
+    };
   } catch (err: any) {
     console.error('updateExistingVideosScrapedMetricsAction error:', err);
     return { success: false, updatedCount: 0, error: err.message };

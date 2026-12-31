@@ -2516,6 +2516,8 @@ export default function CampaignVideoPage({
       logId: string;
       videoDbId: number;
       contentUid?: string | null;
+      authorUid?: string | null;
+      authorUsername?: string | null;
       scrapedViews: number;
       scrapedLikes: number;
       scrapedComments: number;
@@ -2559,6 +2561,16 @@ export default function CampaignVideoPage({
           totalSkipped += Number(res.skippedConnectedCount || 0);
 
           const skippedIdSet = new Set<number>(Array.isArray((res as any).skippedVideoIds) ? (res as any).skippedVideoIds : []);
+          const renamedMap = new Map<number, { oldUsername: string; newUsername: string; tiktokUid: string }>(
+            Array.isArray((res as any).renamedCreators)
+              ? (res as any).renamedCreators.map((r: any) => [Number(r.videoDbId), r])
+              : []
+          );
+          const authorWarnMap = new Map<number, string>(
+            Array.isArray((res as any).authorWarnings)
+              ? (res as any).authorWarnings.map((w: any) => [Number(w.videoDbId), String(w.message)])
+              : []
+          );
 
           setSyncLogs(prev => prev.map(entry => {
             if (!batchLogIds.has(entry.id)) return entry;
@@ -2569,10 +2581,17 @@ export default function CampaignVideoPage({
                 reason: 'Dilewati saat simpan DB: video sudah terkoneksi laporan resmi TikTok (organic_videos)'
               };
             }
+            const renamed = renamedMap.get(entry.videoDbId);
+            const authorWarn = authorWarnMap.get(entry.videoDbId);
+            const extraNote = renamed
+              ? ` | 🔁 RENAME @${renamed.oldUsername} → @${renamed.newUsername}`
+              : authorWarn
+                ? ` | ⚠️ ${authorWarn}`
+                : '';
             return {
               ...entry,
               status: 'success',
-              reason: `${entry.reason.replace(' (menunggu simpan DB)', '')} -> Tersimpan ke DB`
+              reason: `${entry.reason.replace(' (menunggu simpan DB)', '')} -> Tersimpan ke DB${extraNote}`
             };
           }));
 
@@ -2719,6 +2738,8 @@ export default function CampaignVideoPage({
                 logId,
                 videoDbId: target.videoDbId,
                 contentUid: finalUid,
+                authorUid: m.authorUid || null,
+                authorUsername: m.username || null,
                 scrapedViews: Number(m.views || 0),
                 scrapedLikes: Number(m.likes || 0),
                 scrapedComments: Number(m.comments || 0),
