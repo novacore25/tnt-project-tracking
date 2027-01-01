@@ -4,10 +4,8 @@ import { useState } from "react";
 import { Lock, PlayCircle } from "lucide-react";
 import PortalTutorialModal from "./PortalTutorialModal";
 import { loginPortal } from "../actions/portalActions";
-import { useRouter } from "next/navigation";
 
 export default function PortalLoginForm({ campaignId }: { campaignId: number }) {
-  const router = useRouter();
   const [pin, setPin] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");

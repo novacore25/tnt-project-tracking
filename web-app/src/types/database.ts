@@ -81,6 +81,7 @@ export type CreatorEvaluation = {
 export type CreatorSnapshot = {
   id: number;
   creator_id: number;
+  campaign_id?: number | null;
   tanggal_update: string;
   audience_age: string | null;
   followers: number | null;

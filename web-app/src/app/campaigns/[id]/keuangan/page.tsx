@@ -5,11 +5,13 @@ import { useDatabaseStore } from "@/store/useDatabaseStore";
 import { 
   Loader2, Plus, ArrowRight, Wallet, Activity, CheckCircle2, 
   Search, X, Check, Trash2, Pencil, StickyNote, AlertTriangle, 
-  Clock, TrendingUp, Layers, ChevronRight, ChevronDown, AlertCircle, ShieldAlert, ShieldCheck
+  Clock, TrendingUp, Layers, ChevronRight, ChevronDown, AlertCircle, ShieldAlert, ShieldCheck, Upload
 } from "lucide-react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { useAuth } from "@/providers/AuthProvider";
+import { useFeedback } from "@/components/ui/FeedbackProvider";
 import { BatchForm } from "./BatchForm";
 import { BatchDetail } from "./BatchDetail";
 import { getPaymentBatches, getPaymentBatchDetail, fetchApprovedCreatorsForBatch } from "../../actions/paymentActions";
@@ -34,7 +36,9 @@ function CampaignKeuanganContent() {
   const { campaigns } = useDatabaseStore();
   const campaign = campaigns.find(c => c.id === campaignId);
   const { canEditCampaign, profile } = useAuth();
+  const { toast, confirm } = useFeedback();
   const hasAccess = canEditCampaign(campaignId);
+  const canImportHistorical = ['admin', 'finance', 'executive'].includes((profile?.role || '').toLowerCase());
 
   // View state for Tabs
   const [viewState, setViewState] = useState<ViewState>('list');
@@ -649,6 +653,16 @@ function CampaignKeuanganContent() {
                 )}
               </button>
             )}
+            {canImportHistorical && (
+              <Link
+                href={`/campaigns/${campaignId}/keuangan/import`}
+                className="ml-auto px-4 py-3 text-[13px] font-semibold border-b-2 border-transparent text-slate-500 hover:text-blue-600 transition-colors flex items-center gap-1.5"
+                title="Import data pembayaran historis dari Excel (khusus Finance/Admin/Executive)"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Import Historis</span>
+              </Link>
+            )}
           </div>
 
           {hasDraft && viewState !== 'form' && (
@@ -667,11 +681,18 @@ function CampaignKeuanganContent() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    if (confirm("Hapus draft tersimpan?")) {
+                  onClick={async () => {
+                    const ok = await confirm({
+                      title: "Hapus Draft Tersimpan",
+                      message: "Yakin ingin menghapus draft pengajuan pembayaran yang tersimpan di browser ini?",
+                      confirmLabel: "Ya, Hapus Draft",
+                      destructive: true,
+                    });
+                    if (ok) {
                       try {
                         localStorage.removeItem(`tnt_batch_draft_${campaignId}`);
                         setHasDraft(false);
+                        toast.info("Draft pengajuan pembayaran telah dihapus.");
                       } catch (e) {}
                     }
                   }}

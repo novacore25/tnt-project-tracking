@@ -5,6 +5,7 @@ import { useDatabaseStore } from "@/store/useDatabaseStore";
 import { Plus, Edit2, Trash2, Loader2, CheckCircle2, AlertCircle, X, CheckSquare, Square, RefreshCw } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useAuth } from "@/providers/AuthProvider";
+import { useFeedback } from "@/components/ui/FeedbackProvider";
 import {
   getCampaignSkus,
   deleteSkuAction,
@@ -27,6 +28,7 @@ export default function SkuPage() {
   const campaignId = Number(id);
   const { skus, deleteSku: storeDeleteSku, updateSku: storeUpdateSku } = useDatabaseStore();
   const { canEditCampaign } = useAuth();
+  const { toast, confirm } = useFeedback();
   const hasAccess = canEditCampaign(campaignId);
 
   // Local state for campaign SKUs to ensure instant responsiveness & zero stale cache
@@ -216,7 +218,7 @@ export default function SkuPage() {
   const handleSaveAll = async () => {
     const validRows = newRows.filter(r => (r.product_id || '').trim() !== '');
     if (validRows.length === 0) {
-      alert("Harap masukkan minimal satu baris dengan Product ID TikTok Shop.");
+      toast.error("Harap masukkan minimal satu baris dengan Product ID TikTok Shop.");
       return;
     }
 
@@ -225,7 +227,7 @@ export default function SkuPage() {
       const res = await saveBatchSkusAction(campaignId, validRows);
       if (!res.success) {
         showNotification('error', res.error || 'Gagal menyimpan produk');
-        alert("Gagal menyimpan produk: " + res.error);
+        toast.error("Gagal menyimpan produk: " + res.error);
         return;
       }
 
@@ -259,11 +261,11 @@ export default function SkuPage() {
     if (!editingSkuId || !hasAccess) return;
 
     if (!editSkuData.nama_produk.trim()) {
-      alert("Nama produk wajib diisi.");
+      toast.error("Nama produk wajib diisi.");
       return;
     }
     if (!editSkuData.product_id.trim()) {
-      alert("Product ID TikTok Shop wajib diisi.");
+      toast.error("Product ID TikTok Shop wajib diisi.");
       return;
     }
 
@@ -278,7 +280,7 @@ export default function SkuPage() {
 
       if (!res.success) {
         showNotification('error', res.error || 'Gagal memperbarui produk');
-        alert("Gagal memperbarui produk: " + res.error);
+        toast.error("Gagal memperbarui produk: " + res.error);
         return;
       }
 
@@ -304,16 +306,22 @@ export default function SkuPage() {
     const confirmMsg = `Yakin ingin menghapus produk ini?\n\n` +
       `Nama: ${sku.nama_produk}\n` +
       `Product ID: ${sku.product_id}\n\n` +
-      `💡 Catatan: Riwayat data penjualan lampau tetap aman dan tersimpan di database. Keterkaitan SKU ini akan dilepas.`;
+      `Catatan: Riwayat data penjualan lampau tetap aman dan tersimpan di database. Keterkaitan SKU ini akan dilepas.`;
 
-    if (!confirm(confirmMsg)) return;
+    const ok = await confirm({
+      title: "Hapus Produk SKU",
+      message: confirmMsg,
+      confirmLabel: "Ya, Hapus",
+      destructive: true,
+    });
+    if (!ok) return;
 
     setDeletingSkuId(sku.id);
     try {
       const res = await deleteSkuAction(sku.id, campaignId);
       if (!res.success) {
         showNotification('error', res.error || 'Gagal menghapus produk');
-        alert("Gagal menghapus produk: " + res.error);
+        toast.error("Gagal menghapus produk: " + res.error);
         return;
       }
 
@@ -327,7 +335,7 @@ export default function SkuPage() {
     } catch (err: any) {
       console.error("Error deleting SKU:", err);
       showNotification('error', err.message || 'Terjadi kesalahan saat menghapus');
-      alert("Terjadi kesalahan saat menghapus: " + err.message);
+      toast.error("Terjadi kesalahan saat menghapus: " + err.message);
     } finally {
       setDeletingSkuId(null);
     }
@@ -341,22 +349,28 @@ export default function SkuPage() {
     const isAll = count === localSkus.length;
 
     const confirmMsg = isAll
-      ? `⚠️ PERINGATAN HAPUS SEMUA PRODUK:\n\n` +
+      ? `PERINGATAN HAPUS SEMUA PRODUK:\n\n` +
         `Anda akan menghapus SEMUA (${count}) produk pada campaign ini.\n\n` +
         `• Riwayat data transaksi di database tetap tersimpan rapi.\n` +
         `• Tampilan performa GMV & kuantitas terjual di menu Performa/Daily akan menjadi 0 sampai produk didaftarkan kembali.\n\n` +
         `Lanjutkan menghapus semua produk?`
       : `Yakin ingin menghapus ${count} produk terpilih?\n\n` +
-        `💡 Catatan: Riwayat data penjualan lampau tetap aman tersimpan di database. Keterkaitan SKU terpilih akan dilepas.`;
+        `Catatan: Riwayat data penjualan lampau tetap aman tersimpan di database. Keterkaitan SKU terpilih akan dilepas.`;
 
-    if (!confirm(confirmMsg)) return;
+    const ok = await confirm({
+      title: isAll ? "Hapus Semua Produk SKU" : `Hapus ${count} Produk Terpilih`,
+      message: confirmMsg,
+      confirmLabel: "Ya, Hapus",
+      destructive: true,
+    });
+    if (!ok) return;
 
     setIsDeletingBatch(true);
     try {
       const res = await deleteBatchSkusAction(selectedSkuIds, campaignId);
       if (!res.success) {
         showNotification('error', res.error || 'Gagal menghapus produk terpilih');
-        alert("Gagal menghapus: " + res.error);
+        toast.error("Gagal menghapus: " + res.error);
         return;
       }
 

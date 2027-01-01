@@ -1059,7 +1059,7 @@ export default function CampaignVideoPage({
             vt_approved_at: v.vt_approved_at || null,
             content_uid: finalContentUid,
             sku_id: finalSkuId,
-            added_by: v.link_video ? (profile?.nama || profile?.username || 'PIC') : undefined
+            added_by: v.link_video ? (profile?.nama || profile?.email?.split('@')[0] || 'PIC') : undefined
           });
         } else {
           await upsertVideoAction({
@@ -1080,7 +1080,7 @@ export default function CampaignVideoPage({
             vt_approval: v.vt_approval || 'pending',
             vt_approved_by: v.vt_approved_by || null,
             vt_approved_at: v.vt_approved_at || null,
-            added_by: v.link_video ? (profile?.nama || profile?.username || 'PIC') : undefined
+            added_by: v.link_video ? (profile?.nama || profile?.email?.split('@')[0] || 'PIC') : undefined
           });
         }
       }
@@ -1157,7 +1157,7 @@ export default function CampaignVideoPage({
         }
       }
       if (fields.link_video && !cleanFields.added_by) {
-        cleanFields.added_by = profile?.nama || profile?.username || 'PIC';
+        cleanFields.added_by = profile?.nama || profile?.email?.split('@')[0] || 'PIC';
       }
 
       const res = await upsertVideoAction({
@@ -1507,7 +1507,7 @@ export default function CampaignVideoPage({
             link_video: r.expanded,
             content_uid: r.videoId,
             vt_approval: r.status === 'valid_new_creator' ? 'pending' : 'approved',
-            added_by: profile?.nama || profile?.username || 'PIC'
+            added_by: profile?.nama || profile?.email?.split('@')[0] || 'PIC'
           });
           nextUrutan++;
        }
@@ -2174,7 +2174,7 @@ export default function CampaignVideoPage({
       const dateKey = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
       
       if (!grouped.has(dateKey)) grouped.set(dateKey, []);
-      grouped.get(dateKey).push(v);
+      grouped.get(dateKey)!.push(v);
     });
 
     const result = Array.from(grouped.entries()).map(([dateStr, vids]) => {

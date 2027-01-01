@@ -11,12 +11,14 @@ import {
   updateCampaignConceptAction,
   deleteCampaignConceptAction
 } from "@/app/actions/campaignPageActions";
+import { useFeedback } from "@/components/ui/FeedbackProvider";
 
 export default function CampaignConceptsPage() {
   const { id } = useParams();
   const campaignId = Number(id);
   const { profile } = useAuth();
   const { skus } = useDatabaseStore();
+  const { toast, confirm } = useFeedback();
   
   const campaignSkus = skus.filter(s => s.campaign_id === campaignId);
   const isManager = profile?.role === 'manager' || profile?.role === 'executive';
@@ -78,10 +80,17 @@ export default function CampaignConceptsPage() {
   };
 
   const handleDeleteConcept = async (conceptId: number) => {
-    if (!confirm("Yakin ingin menghapus konsep ini?")) return;
+    const ok = await confirm({
+      title: "Hapus Konsep",
+      message: "Yakin ingin menghapus konsep ini?",
+      confirmLabel: "Ya, Hapus",
+      destructive: true,
+    });
+    if (!ok) return;
     
     setConcepts(prev => prev.filter(c => c.id !== conceptId));
     await deleteCampaignConceptAction(conceptId);
+    toast.success("Konsep berhasil dihapus.");
   };
 
   if (isLoading) {

@@ -3,6 +3,7 @@ import "./globals.css";
 import { LayoutWrapper } from "@/components/LayoutWrapper";
 import { DataLoader } from "@/components/DataLoader";
 import { GlobalLoadingOverlay } from "@/components/GlobalLoadingOverlay";
+import { FeedbackProvider } from "@/components/ui/FeedbackProvider";
 
 export const metadata: Metadata = {
   title: "TNT Campaign Management",
@@ -22,11 +23,13 @@ export default function RootLayout({
         <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@100..800&family=Plus+Jakarta+Sans:wght@200..800&display=swap" rel="stylesheet" />
       </head>
       <body className={`font-sans bg-bg text-text min-h-screen flex antialiased`}>
-        <GlobalLoadingOverlay />
-        <LayoutWrapper>
-          <DataLoader />
-          {children}
-        </LayoutWrapper>
+        <FeedbackProvider>
+          <GlobalLoadingOverlay />
+          <LayoutWrapper>
+            <DataLoader />
+            {children}
+          </LayoutWrapper>
+        </FeedbackProvider>
       </body>
     </html>
   );

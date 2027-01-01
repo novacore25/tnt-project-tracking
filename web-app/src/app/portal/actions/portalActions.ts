@@ -1,6 +1,6 @@
 'use server';
 
-import { db } from '@/db';
+import { db, sqlInList } from '@/db';
 import { sql } from 'drizzle-orm';
 import { cookies } from 'next/headers';
 import { normalizeKurs } from '@/utils/computed';
@@ -104,7 +104,11 @@ export async function getPortalData(campaignId: number) {
   if (!pin) return { authenticated: false };
 
   let [campaign] = await db.execute(sql`
-    SELECT * FROM campaigns WHERE id = ${campaignId} LIMIT 1
+    SELECT c.*, b.nama as brand_nama
+    FROM campaigns c
+    LEFT JOIN brands b ON c.brand_id = b.id
+    WHERE c.id = ${campaignId}
+    LIMIT 1
   `) as any[];
 
   let isArchive = false;
@@ -135,24 +139,24 @@ export async function getPortalData(campaignId: number) {
         FROM archive_campaign_creators
         WHERE campaign_id = ${campaignId}
         ORDER BY id ASC
-      `).catch(() => []) as Promise<any[]>,
+      `).catch(err => { console.error('Error fetching archive_campaign_creators:', err); return []; }) as Promise<any[]>,
       db.execute(sql`
         SELECT v.id, v.campaign_creator_id, v.urutan, v.link_video, v.link_draft, v.concept, v.vt_approval, cc.username as creator_username
         FROM archive_videos v
         JOIN archive_campaign_creators cc ON v.campaign_creator_id = cc.id
         WHERE cc.campaign_id = ${campaignId}
         ORDER BY v.id ASC
-      `).catch(() => []) as Promise<any[]>,
+      `).catch(err => { console.error('Error fetching archive_videos:', err); return []; }) as Promise<any[]>,
       db.execute(sql`
         SELECT tanggal, gmv, quantity, creator_username, content_uid, content_type, campaign_id, price, order_id
         FROM archive_sales
         WHERE campaign_id = ${campaignId}
-      `).catch(() => []) as Promise<any[]>,
+      `).catch(err => { console.error('Error fetching archive_sales:', err); return []; }) as Promise<any[]>,
       db.execute(sql`
         SELECT id, campaign_id, creator_id, creator_username as username, campaign_ads_name, ad_id, ad_name, cost_usd, gross_revenue_usd, kurs, tanggal
         FROM archive_ads_performance
         WHERE campaign_id = ${campaignId}
-      `).catch(() => []) as Promise<any[]>,
+      `).catch(err => { console.error('Error fetching archive_ads_performance:', err); return []; }) as Promise<any[]>,
     ]);
 
     const rawCc = (ccRes as any[]) || [];
@@ -417,9 +421,9 @@ export async function getPortalData(campaignId: number) {
     db.execute(sql`
       SELECT 
         cc.id, cc.creator_id, cc.campaign_id, cc.approval, cc.client_approval, 
-        cc.notes_pic, cc.notes_client, cc.tier, cc.content_type, cc.sample_progress,
+        cc.notes_client, cc.tier, cc.content_type, cc.sample_progress,
         cc.assigned_sku_ids, cc.qty_vt, cc.qty_live,
-        c.username, c.nama_asli, c.link_account,
+        c.username, c.nama_asli, c.link_account, c.tiktok_uid,
         cs.followers, cs.level, cs.tier as snapshot_tier,
         ct.nomor as no_whatsapp
       FROM campaign_creators cc
@@ -443,7 +447,7 @@ export async function getPortalData(campaignId: number) {
       SELECT 
         v.id, v.campaign_creator_id, v.content_uid, v.vt_approval, v.urutan, 
         v.link_video, v.concept, v.sku_id, v.created_at,
-        v.scraped_views, v.scraped_likes, v.scraped_comments, v.scraped_shares, v.scraped_duration, v.scraped_post_time,
+        v.scraped_views, v.scraped_likes, v.scraped_comments, v.scraped_shares, v.scraped_collect_count, v.scraped_duration, v.scraped_post_time,
         c.username as creator_username
       FROM videos v
       JOIN campaign_creators cc ON v.campaign_creator_id = cc.id
@@ -479,7 +483,7 @@ export async function getPortalData(campaignId: number) {
 
     // 6. Ads Performance
     db.execute(sql`
-      SELECT ap.*, c.username
+      SELECT ap.id, ap.campaign_id, ap.creator_id, ap.ad_id, ap.ad_name, ap.campaign_ads_name, ap.cost_usd, ap.gross_revenue_usd, ap.kurs, ap.purchases, ap.tanggal, c.username
       FROM ads_performance ap
       LEFT JOIN creators c ON ap.creator_id = c.id
       WHERE ap.campaign_id = ${campaignId}
@@ -1016,6 +1020,7 @@ export async function getPortalData(campaignId: number) {
         username: cc.username,
         nama_asli: cc.nama_asli,
         link_account: cc.link_account,
+        tiktok_uid: cc.tiktok_uid || null,
       },
       videos: vids,
       followers: Number(cc.followers || 0),
@@ -1033,6 +1038,19 @@ export async function getPortalData(campaignId: number) {
   });
 
   // 6. Build Video Tab Dataset
+  const creatorUidByUsername = new Map<string, string>();
+  const manualSavesByUid = new Map<string, number>();
+  for (const cc of rawCc) {
+    const u = (cc.username || '').toLowerCase().trim();
+    if (u && cc.tiktok_uid) creatorUidByUsername.set(u, String(cc.tiktok_uid));
+  }
+  for (const mv of manualVideos) {
+    const mUid = mv.content_uid ? String(mv.content_uid).trim() : '';
+    if (mUid && mv.scraped_collect_count) {
+      manualSavesByUid.set(mUid, Math.max(manualSavesByUid.get(mUid) || 0, Number(mv.scraped_collect_count) || 0));
+    }
+  }
+
   const creatorVideoGroupsMap = new Map<string, any>();
 
   orgUidMap.forEach((meta, uid) => {
@@ -1041,23 +1059,28 @@ export async function getPortalData(campaignId: number) {
     if (!creatorVideoGroupsMap.has(u)) {
       creatorVideoGroupsMap.set(u, {
         creator_username: u,
+        creator_tiktok_uid: creatorUidByUsername.get(u) || null,
         total_videos: 0,
         total_gmv: 0,
         total_views: 0,
         total_likes: 0,
+        total_saves: 0,
         videos: []
       });
     }
 
     const group = creatorVideoGroupsMap.get(u)!;
     const salesInfo = salesByUid.get(uid) || { gmv: 0, quantity: 0 };
+    const saves = manualSavesByUid.get(uid) || 0;
     const vObj = {
       id: uid,
       content_uid: uid,
       creator_username: u,
-      link_video: `https://www.tiktok.com/@${u}/video/${uid}`,
+      creator_tiktok_uid: creatorUidByUsername.get(u) || null,
+      link_video: `https://www.tiktok.com/@_/video/${uid}`,
       views: meta.views,
       likes: meta.likes,
+      saves,
       gmv: salesInfo.gmv,
       post_time: meta.postTime,
       isAuto: true
@@ -1067,6 +1090,7 @@ export async function getPortalData(campaignId: number) {
     group.total_videos += 1;
     group.total_views += meta.views;
     group.total_likes += meta.likes;
+    group.total_saves += saves;
     group.total_gmv += salesInfo.gmv;
   });
 
@@ -1077,10 +1101,12 @@ export async function getPortalData(campaignId: number) {
     if (!creatorVideoGroupsMap.has(u)) {
       creatorVideoGroupsMap.set(u, {
         creator_username: u,
+        creator_tiktok_uid: creatorUidByUsername.get(u) || null,
         total_videos: 0,
         total_gmv: 0,
         total_views: 0,
         total_likes: 0,
+        total_saves: 0,
         videos: []
       });
     }
@@ -1094,13 +1120,16 @@ export async function getPortalData(campaignId: number) {
     if (!alreadyExists) {
       const fbViews = Number(v.scraped_views || 0);
       const fbLikes = Number(v.scraped_likes || 0);
+      const fbSaves = Number(v.scraped_collect_count || 0);
       const vObj = {
         id: v.id,
         content_uid: uid || v.id,
         creator_username: u,
+        creator_tiktok_uid: creatorUidByUsername.get(u) || null,
         link_video: v.link_video,
         views: orgData ? orgData.views : fbViews,
         likes: orgData ? orgData.likes : fbLikes,
+        saves: fbSaves,
         gmv: salesInfo.gmv,
         post_time: orgData ? orgData.postTime : (v.scraped_post_time || v.created_at),
         isAuto: false
@@ -1109,6 +1138,7 @@ export async function getPortalData(campaignId: number) {
       group.total_videos += 1;
       group.total_views += vObj.views;
       group.total_likes += vObj.likes;
+      group.total_saves += vObj.saves;
       group.total_gmv += vObj.gmv;
     }
   });
@@ -1229,6 +1259,7 @@ export async function getPortalData(campaignId: number) {
         username: c.creators?.username || 'unknown',
         nama_asli: c.creators?.nama_asli || '',
         link_account: c.creators?.link_account || '',
+        tiktok_uid: c.creators?.tiktok_uid || null,
         tier: c.tier || '-',
         gmv: Number(c.gmv_organic) || 0,
         views,
@@ -1370,8 +1401,24 @@ export async function getPortalData(campaignId: number) {
     aliasToPrimaryMap,
   });
 
+  // Hitung timestamp data terakhir diperbarui (freshness) untuk brand
+  let maxFreshnessTs = 0;
+  const considerTs = (val: any) => {
+    if (!val) return;
+    const t = new Date(val).getTime();
+    if (!isNaN(t) && t > maxFreshnessTs) maxFreshnessTs = t;
+  };
+  for (const s of salesData) considerTs(s.tanggal);
+  for (const ov of organicVideos) considerTs(ov.post_time);
+  for (const mv of manualVideos) considerTs(mv.scraped_post_time || mv.created_at);
+  for (const ad of rawAdsData) considerTs(ad.tanggal);
+  const lastUpdatedAt = maxFreshnessTs > 0 ? new Date(maxFreshnessTs).toISOString() : null;
+  const totalSaves = portalVideos.reduce((acc: number, g: any) => acc + (Number(g.total_saves) || 0), 0);
+
   return {
     authenticated: true,
+    lastUpdatedAt,
+    totalSaves,
     campaign: safeCampaign,
     summary: {
       organic_gmv: calcOrganicGmv,
@@ -1480,6 +1527,43 @@ export async function submitClientApproval(campaignId: number, campaignCreatorId
   }
 
   return { success: true };
+}
+
+export async function batchSubmitClientApproval(campaignId: number, campaignCreatorIds: number[], status: 'approved' | 'rejected') {
+  if (!campaignCreatorIds || campaignCreatorIds.length === 0) return { success: true, count: 0 };
+
+  const cookieStore = await cookies();
+  const pin = cookieStore.get(`portal_pin_${campaignId}`)?.value;
+  if (!pin) throw new Error('Not authenticated');
+
+  let [campaign] = await db.execute(sql`SELECT pin FROM campaigns WHERE id = ${campaignId} LIMIT 1`) as any[];
+  let isArchive = false;
+  if (!campaign) {
+    const [archiveCamp] = await db.execute(sql`SELECT pin FROM archive_campaigns WHERE id = ${campaignId} LIMIT 1`) as any[];
+    if (archiveCamp) {
+      campaign = archiveCamp;
+      isArchive = true;
+    }
+  }
+
+  if (!campaign || !campaign.pin || campaign.pin !== pin) throw new Error('Unauthorized');
+
+  const cleanIds = campaignCreatorIds.map(Number).filter((n) => Number.isFinite(n) && n > 0);
+  if (cleanIds.length === 0) return { success: true, count: 0 };
+
+  if (isArchive) {
+    await db.execute(sql`
+      UPDATE archive_campaign_creators SET approval = ${status}
+      WHERE id IN ${sqlInList(cleanIds)} AND campaign_id = ${campaignId}
+    `);
+  } else {
+    await db.execute(sql`
+      UPDATE campaign_creators SET client_approval = ${status}
+      WHERE id IN ${sqlInList(cleanIds)} AND campaign_id = ${campaignId}
+    `);
+  }
+
+  return { success: true, count: cleanIds.length };
 }
 
 export async function updateResiByClient(campaignId: number, addressId: number, resi: string, proses: string, produk_dikirim?: string, notes?: string, ekspedisi?: string) {

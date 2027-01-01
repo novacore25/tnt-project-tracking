@@ -131,6 +131,7 @@ function CampaignListingContent() {
   
   const { 
     campaigns, 
+    brands, 
     campaign_creators, 
     creators, 
     creator_snapshots,
@@ -344,15 +345,15 @@ function CampaignListingContent() {
         if (change.followers !== undefined || change.level !== undefined || change.gmv_30d !== undefined || change.gmv_30d_video !== undefined || change.gmv_30d_live !== undefined) {
           try {
             const today = new Date().toISOString().split('T')[0];
-            const newFollowers = (change.followers !== undefined && change.followers !== '') ? change.followers : change.original.followers;
-            const newGmv = (change.gmv_30d !== undefined && change.gmv_30d !== '') ? change.gmv_30d : change.original.gmv_30d;
-            const newGmvVid = (change.gmv_30d_video !== undefined && change.gmv_30d_video !== '') ? change.gmv_30d_video : change.original.gmv_30d_video;
-            const newGmvLive = (change.gmv_30d_live !== undefined && change.gmv_30d_live !== '') ? change.gmv_30d_live : change.original.gmv_30d_live;
+            const newFollowers = (change.followers !== undefined && String(change.followers) !== '') ? change.followers : change.original.followers;
+            const newGmv = (change.gmv_30d !== undefined && String(change.gmv_30d) !== '') ? change.gmv_30d : change.original.gmv_30d;
+            const newGmvVid = (change.gmv_30d_video !== undefined && String(change.gmv_30d_video) !== '') ? change.gmv_30d_video : change.original.gmv_30d_video;
+            const newGmvLive = (change.gmv_30d_live !== undefined && String(change.gmv_30d_live) !== '') ? change.gmv_30d_live : change.original.gmv_30d_live;
             const newLevel = (change.level !== undefined && change.level !== '') ? change.level : change.original.level;
             const newRatecard = change.original.ratecard;
             
             let newTier = change.original.tier;
-            if (change.followers !== undefined && change.followers !== '' && Number(change.followers) !== 0) {
+            if (change.followers !== undefined && String(change.followers) !== '' && Number(change.followers) !== 0) {
                const f = Number(newFollowers);
                if (f < 10000) newTier = 'Nano';
                else if (f < 100000) newTier = 'Micro';
@@ -796,7 +797,7 @@ function CampaignListingContent() {
         const { data: fullDupRows } = await fetchDuplicateCcDetailsAction(allDupIds);
         
         const fullMap = new Map((fullDupRows || []).map((r: any) => [r.id, r]));
-        const fullDups = dups.map(group => group.map(r => fullMap.get(r.id) || r));
+        const fullDups = dups.map(group => group.map((r: any) => fullMap.get(r.id) || r));
         setDuplicateGroups(fullDups);
       } else {
         setDuplicateGroups([]);
@@ -1532,7 +1533,7 @@ function CampaignListingContent() {
 
   const optimisticUpdateCampaignCreator = async (ccId: number, data: any, changedBy?: string) => {
     setListingData(prev => prev.map(c => c.id === ccId ? { ...c, ...data } : c));
-    await updateCampaignCreator(ccId, data, changedBy);
+    await updateCampaignCreator(ccId, data, changedBy || profile?.nama || 'System');
   };
 
   const handleScan = async (e: React.FormEvent) => {
@@ -1991,7 +1992,7 @@ function CampaignListingContent() {
       
       setListingData(prev => prev.filter(c => !creatorIds.includes(c.id)));
       handleUncheckAll();
-      fetchListing();
+      fetchListing(page, true);
       fetchCounts();
     } catch (err: any) {
       alert('Gagal menghapus massal: ' + err.message);
@@ -3312,9 +3313,9 @@ function CampaignListingContent() {
           campaignData={{
             id: campaignId,
             nama: campaigns.find((c: any) => c.id === campaignId)?.nama || "Campaign TNT",
-            brandName: campaigns.find((c: any) => c.id === campaignId)?.brands?.nama || "Brand Partner",
+            brandName: brands.find((b) => b.id === campaigns.find((c) => c.id === campaignId)?.brand_id)?.nama || "Brand Partner",
           }}
-          userName={profile?.full_name || profile?.email?.split("@")[0] || "PIC TNT Kreatif"}
+          userName={profile?.nama || profile?.email?.split("@")[0] || "PIC TNT Kreatif"}
         />
       )}
 

@@ -7,6 +7,7 @@ import { Calendar, Trash2, Plus, ArrowUp, ArrowDown, ArrowUpDown, CheckCircle2, 
 import { fetchLivePageDataAction } from "@/app/actions/campaignPageActions";
 import { sumNum } from "@/utils/computed";
 import { useCampaignFilter } from "@/providers/CampaignFilterProvider";
+import { useFeedback } from "@/components/ui/FeedbackProvider";
 
 // ─── Skeleton Loading Component ────────────────────────────────────────────────
 function SkeletonLoader() {
@@ -76,6 +77,7 @@ export default function LiveSchedulePage() {
   const { id } = useParams();
   const campaignId = Number(id);
   const { isCreatorVisible } = useCampaignFilter();
+  const { toast, confirm } = useFeedback();
 
   const {
     live_schedules,
@@ -255,8 +257,15 @@ export default function LiveSchedulePage() {
   };
 
   const handleDelete = async (scheduleId: number) => {
-    if (confirm("Hapus jadwal live ini?")) {
+    const ok = await confirm({
+      title: "Hapus Jadwal Live",
+      message: "Yakin ingin menghapus jadwal live ini?",
+      confirmLabel: "Ya, Hapus",
+      destructive: true,
+    });
+    if (ok) {
       await deleteLiveSchedule(scheduleId);
+      toast.success("Jadwal live berhasil dihapus.");
     }
   };
 

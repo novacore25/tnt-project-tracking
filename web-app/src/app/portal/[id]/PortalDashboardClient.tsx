@@ -3,10 +3,10 @@
 import React, { useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
-import { TrendingUp, Video, Users, Package, Calendar, CheckCircle, CheckCircle2, XCircle, Activity, BarChart3, ChevronDown, ChevronUp, Search, ChevronLeft, ChevronRight, Filter, ArrowUp, ArrowDown, ArrowUpDown, Download, ShoppingCart, Loader2, Eye, ExternalLink, PlayCircle, FileText, X } from "lucide-react";
+import { TrendingUp, Video, Users, Package, Calendar, CheckCircle, CheckCircle2, XCircle, Activity, BarChart3, ChevronDown, ChevronUp, Search, ChevronLeft, ChevronRight, Filter, ArrowUp, ArrowDown, ArrowUpDown, Download, ShoppingCart, Loader2, Eye, ExternalLink, PlayCircle, FileText, X, Clock, Bookmark, ClipboardPaste } from "lucide-react";
 import PortalTutorialModal from "./PortalTutorialModal";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
-import { submitClientApproval, updateResiByClient, batchUpdateResiByClient, type BatchUpdateData, updateClientNotes } from "../actions/portalActions";
+import { submitClientApproval, batchSubmitClientApproval, updateResiByClient, batchUpdateResiByClient, type BatchUpdateData, updateClientNotes } from "../actions/portalActions";
 import { sumNum } from "@/utils/computed";
 import { formatAbbreviated, formatDateTime, formatDateTimeShort } from "@/utils/formatters";
 import WinningProductsShowcase from "@/components/WinningProductsShowcase";
@@ -64,7 +64,13 @@ export default function PortalDashboardClient({ data, campaignId }: { data: any,
 
   const [listingSearch, setListingSearch] = useState('');
   const [listingTypeFilter, setListingTypeFilter] = useState('all');
+  const [listingStatusFilter, setListingStatusFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
   const [listingPage, setListingPage] = useState(0);
+  const [selectedApprovalIds, setSelectedApprovalIds] = useState<Set<number>>(new Set());
+  const [isBulkApproving, setIsBulkApproving] = useState(false);
+  const [showPasteResiModal, setShowPasteResiModal] = useState(false);
+  const [pasteResiText, setPasteResiText] = useState('');
+  const [isSavingPasteResi, setIsSavingPasteResi] = useState(false);
 
   const [sampleSearch, setSampleSearch] = useState('');
   const [sampleStatusFilter, setSampleStatusFilter] = useState('all');
@@ -213,6 +219,13 @@ export default function PortalDashboardClient({ data, campaignId }: { data: any,
     setTimeout(() => setToastMessage(null), 3000);
   };
 
+  const getCreatorProfileUrl = (tiktokUid?: string | null, linkAccount?: string | null, username?: string | null) => {
+    if (tiktokUid) return `https://www.tiktok.com/share/user/${tiktokUid}`;
+    if (linkAccount) return linkAccount;
+    const clean = (username || '').replace(/^@/, '').trim();
+    return clean ? `https://www.tiktok.com/@${clean}` : '#';
+  };
+
   const handleApproval = async (ccId: number, status: 'approved' | 'rejected') => {
     setIsApproving(ccId);
     try {
@@ -220,9 +233,25 @@ export default function PortalDashboardClient({ data, campaignId }: { data: any,
       router.refresh();
       showToast("Persetujuan berhasil disimpan!", "success");
     } catch (err) {
-      alert("Gagal menyimpan persetujuan. Silakan coba lagi.");
+      showToast("Gagal menyimpan persetujuan. Silakan coba lagi.", "error");
     } finally {
       setIsApproving(null);
+    }
+  };
+
+  const handleBulkApproval = async (status: 'approved' | 'rejected') => {
+    const ids = Array.from(selectedApprovalIds);
+    if (ids.length === 0) return;
+    setIsBulkApproving(true);
+    try {
+      await batchSubmitClientApproval(campaignId, ids, status);
+      setSelectedApprovalIds(new Set());
+      router.refresh();
+      showToast(`${ids.length} kreator berhasil di-${status === 'approved' ? 'setujui' : 'tolak'}!`, "success");
+    } catch (err) {
+      showToast("Gagal menyimpan persetujuan massal. Silakan coba lagi.", "error");
+    } finally {
+      setIsBulkApproving(false);
     }
   };
 
@@ -284,9 +313,9 @@ export default function PortalDashboardClient({ data, campaignId }: { data: any,
       await batchUpdateResiByClient(campaignId, updates);
       setEditedSamples({});
       router.refresh();
-      alert("Semua perubahan berhasil disimpan!");
+      showToast("Semua perubahan berhasil disimpan!", "success");
     } catch (err) {
-      alert("Gagal menyimpan perubahan. Silakan coba lagi.");
+      showToast("Gagal menyimpan perubahan. Silakan coba lagi.", "error");
     } finally {
       setIsSavingBatch(false);
     }
@@ -919,6 +948,10 @@ export default function PortalDashboardClient({ data, campaignId }: { data: any,
     if (cc.approval !== 'approved') return false;
     if (listingSearch && !cc.creators?.username?.toLowerCase().includes(listingSearch.toLowerCase())) return false;
     if (listingTypeFilter !== 'all' && cc.content_type?.toLowerCase() !== listingTypeFilter.toLowerCase()) return false;
+    if (campaign.require_client_approval && listingStatusFilter !== 'all') {
+      const st = (cc.client_approval || 'pending').toLowerCase();
+      if (st !== listingStatusFilter) return false;
+    }
     return true;
   });
   filteredListing = genericSort(filteredListing, listingSort, (c) => {
@@ -965,6 +998,69 @@ export default function PortalDashboardClient({ data, campaignId }: { data: any,
   });
   const sampleTotalPages = Math.ceil(filteredSamples.length / PAGE_SIZE) || 1;
   const paginatedSamples = filteredSamples.slice(samplePage * PAGE_SIZE, (samplePage + 1) * PAGE_SIZE);
+
+  const approvedSamplesAll = samples.filter((addr: any) => {
+    const cc = approvalList.find((c: any) => c.id === addr.campaign_creator_id);
+    return cc?.approval === 'approved' || cc?.client_approval === 'approved';
+  });
+  const sampleWithResiCount = approvedSamplesAll.filter((addr: any) => ((editedSamples[addr.id]?.resi ?? addr.resi) || '').trim() !== '').length;
+  const sampleMissingResiCount = Math.max(0, approvedSamplesAll.length - sampleWithResiCount);
+
+  // Parse paste resi dari Excel: format per baris -> username [TAB/koma/titik-koma] resi [opsional ekspedisi]
+  const parsedPasteResiRows = (() => {
+    if (!pasteResiText.trim()) return [];
+    const addrByUsername = new Map<string, any>();
+    for (const addr of approvedSamplesAll) {
+      const cc = approvalList.find((c: any) => c.id === addr.campaign_creator_id);
+      const u = (cc?.creators?.username || '').toLowerCase().replace(/^@/, '').trim();
+      if (u && !addrByUsername.has(u)) addrByUsername.set(u, addr);
+    }
+    return pasteResiText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line, idx) => {
+        const cols = line.includes('\t') ? line.split('\t') : line.includes(';') ? line.split(';') : line.split(',');
+        const rawUser = (cols[0] || '').replace(/^@/, '').trim();
+        const resi = (cols[1] || '').trim();
+        const ekspedisi = (cols[2] || '').trim();
+        const matchedAddr = addrByUsername.get(rawUser.toLowerCase());
+        return {
+          rowNum: idx + 1,
+          username: rawUser,
+          resi,
+          ekspedisi,
+          addressId: matchedAddr?.id || null,
+          matched: Boolean(matchedAddr && resi),
+        };
+      });
+  })();
+
+  const handleSubmitPasteResi = async () => {
+    const matchedRows = parsedPasteResiRows.filter((r) => r.matched && r.addressId);
+    if (matchedRows.length === 0) {
+      showToast("Tidak ada baris valid yang cocok dengan daftar kreator sampel.", "error");
+      return;
+    }
+    setIsSavingPasteResi(true);
+    try {
+      const updates: BatchUpdateData[] = matchedRows.map((r) => ({
+        addressId: r.addressId!,
+        resi: r.resi,
+        proses: 'Dikirim',
+        ...(r.ekspedisi ? { ekspedisi: r.ekspedisi } : {}),
+      }));
+      await batchUpdateResiByClient(campaignId, updates);
+      setPasteResiText('');
+      setShowPasteResiModal(false);
+      router.refresh();
+      showToast(`${updates.length} resi berhasil diupdate dan ditandai Dikirim!`, "success");
+    } catch (err) {
+      showToast("Gagal menyimpan batch resi. Silakan coba lagi.", "error");
+    } finally {
+      setIsSavingPasteResi(false);
+    }
+  };
 
   // 4. Live (based on Creators)
   const approvedCreatorsForLive = data.ccData.filter((cc: any) => 
@@ -1092,12 +1188,38 @@ export default function PortalDashboardClient({ data, campaignId }: { data: any,
 
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-slate-200 pb-6">
-        <div>
-          <Badge variant="outline" className="mb-2 border-blue-200 bg-blue-50 text-blue-700">Portal Brand Khusus</Badge>
-          <h1 className="text-3xl font-bold tracking-tight text-slate-900">{campaign.nama}</h1>
-          <p className="text-slate-500 mt-1">
-            Periode: {new Date(campaign.start_date).toLocaleDateString('id-ID')} - {new Date(campaign.end_date).toLocaleDateString('id-ID')}
-          </p>
+        <div className="flex items-start gap-4">
+          <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-700 text-white font-extrabold text-lg sm:text-xl flex items-center justify-center shadow-md shrink-0 select-none">
+            {(campaign.brand_nama || campaign.nama || 'BR').trim().split(/\s+/).slice(0, 2).map((w: string) => w[0]).join('').toUpperCase()}
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2 mb-1.5">
+              <Badge variant="outline" className="border-blue-200 bg-blue-50 text-blue-700">Portal Brand Khusus</Badge>
+              {campaign.brand_nama && (
+                <Badge variant="outline" className="border-indigo-200 bg-indigo-50 text-indigo-700 font-semibold">
+                  {campaign.brand_nama}
+                </Badge>
+              )}
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">{campaign.nama}</h1>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-500 mt-1">
+              <span>
+                Periode: {new Date(campaign.start_date).toLocaleDateString('id-ID')} - {new Date(campaign.end_date).toLocaleDateString('id-ID')}
+              </span>
+              {data.lastUpdatedAt && (
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                  <Clock className="w-3.5 h-3.5" />
+                  Data diperbarui: {new Date(data.lastUpdatedAt).toLocaleString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' })} WIB
+                </span>
+              )}
+              {(data.totalSaves || 0) > 0 && (
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
+                  <Bookmark className="w-3.5 h-3.5" />
+                  {Number(data.totalSaves).toLocaleString('id-ID')} Saves
+                </span>
+              )}
+            </div>
+          </div>
         </div>
         <div className="text-left md:text-right flex flex-col items-start md:items-end gap-2">
           <div>
@@ -1566,7 +1688,7 @@ export default function PortalDashboardClient({ data, campaignId }: { data: any,
                                   <TableCell className="py-[12px]">
                                     <div className="flex flex-col">
                                       <a 
-                                        href={c.link_account || `https://www.tiktok.com/@${c.username}`} 
+                                        href={getCreatorProfileUrl(c.tiktok_uid, c.link_account, c.username)} 
                                         target="_blank" 
                                         rel="noopener noreferrer"
                                         className="font-bold text-blue-600 hover:underline flex items-center gap-1"
@@ -2065,13 +2187,86 @@ export default function PortalDashboardClient({ data, campaignId }: { data: any,
                     </select>
                     <ChevronDown className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                   </div>
+                  {campaign.require_client_approval && (
+                    <div className="relative">
+                      <select
+                        className="pl-3 pr-8 py-1.5 text-sm border border-blue-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 appearance-none bg-white transition-all cursor-pointer"
+                        value={listingStatusFilter}
+                        onChange={(e) => { setListingStatusFilter(e.target.value as any); setListingPage(0); }}
+                      >
+                        <option value="all">Semua Review Brand</option>
+                        <option value="pending">Menunggu Review Brand</option>
+                        <option value="approved">Disetujui Brand</option>
+                        <option value="rejected">Ditolak Brand</option>
+                      </select>
+                      <ChevronDown className="w-4 h-4 absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                    </div>
+                  )}
                 </div>
               </CardHeader>
+              {campaign.require_client_approval && selectedApprovalIds.size > 0 && (
+                <div className="px-4 py-3 bg-blue-600 text-white flex flex-wrap items-center justify-between gap-3">
+                  <div className="text-sm font-semibold">
+                    {selectedApprovalIds.size} kreator dipilih
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isBulkApproving}
+                      onClick={() => handleBulkApproval('approved')}
+                      className="px-3.5 py-1.5 text-xs font-bold bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg transition-colors disabled:opacity-60 flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {isBulkApproving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                      Setujui Semua Terpilih
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBulkApproving}
+                      onClick={() => handleBulkApproval('rejected')}
+                      className="px-3.5 py-1.5 text-xs font-bold bg-red-500 hover:bg-red-600 text-white rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
+                    >
+                      Tolak Terpilih
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedApprovalIds(new Set())}
+                      className="px-3 py-1.5 text-xs font-medium bg-white/15 hover:bg-white/25 text-white rounded-lg transition-colors cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                  </div>
+                </div>
+              )}
               <CardContent className="p-0">
                 <div className="overflow-x-auto">
                   <Table>
                     <TableHeader className="bg-white">
                       <TableRow>
+                        {campaign.require_client_approval && (
+                          <TableHead className="w-10 text-center">
+                            <input
+                              type="checkbox"
+                              aria-label="Pilih semua kreator di halaman ini"
+                              className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"
+                              checked={paginatedListing.length > 0 && paginatedListing.every((cc: any) => selectedApprovalIds.has(cc.id))}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedApprovalIds((prev) => {
+                                    const next = new Set(prev);
+                                    paginatedListing.forEach((cc: any) => next.add(cc.id));
+                                    return next;
+                                  });
+                                } else {
+                                  setSelectedApprovalIds((prev) => {
+                                    const next = new Set(prev);
+                                    paginatedListing.forEach((cc: any) => next.delete(cc.id));
+                                    return next;
+                                  });
+                                }
+                              }}
+                            />
+                          </TableHead>
+                        )}
                         <SortableHeader label="Kreator" sortKey="username" currentSort={listingSort} onSort={(k) => handleSort('listing', k)} className="w-48" />
                         <SortableHeader label="Followers" sortKey="followers" currentSort={listingSort} onSort={(k) => handleSort('listing', k)} />
                         <SortableHeader label="Level" sortKey="level" currentSort={listingSort} onSort={(k) => handleSort('listing', k)} />
@@ -2085,13 +2280,39 @@ export default function PortalDashboardClient({ data, campaignId }: { data: any,
                     <TableBody>
                       {paginatedListing.length === 0 ? (
                         <TableRow>
-                          <TableCell colSpan={campaign.require_client_approval ? 8 : 6} className="text-center py-8 text-slate-500">Belum ada kreator yang sesuai pencarian.</TableCell>
+                          <TableCell colSpan={campaign.require_client_approval ? 9 : 6} className="text-center py-8 text-slate-500">Belum ada kreator yang sesuai pencarian.</TableCell>
                         </TableRow>
                       ) : (
                         paginatedListing.map((cc: any) => (
-                          <TableRow key={cc.id}>
+                          <TableRow key={cc.id} className={selectedApprovalIds.has(cc.id) ? 'bg-blue-50/40' : ''}>
+                            {campaign.require_client_approval && (
+                              <TableCell className="align-top text-center">
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Pilih @${cc.creators?.username}`}
+                                  className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer mt-0.5"
+                                  checked={selectedApprovalIds.has(cc.id)}
+                                  onChange={(e) => {
+                                    setSelectedApprovalIds((prev) => {
+                                      const next = new Set(prev);
+                                      if (e.target.checked) next.add(cc.id);
+                                      else next.delete(cc.id);
+                                      return next;
+                                    });
+                                  }}
+                                />
+                              </TableCell>
+                            )}
                             <TableCell className="align-top">
-                              <div className="font-semibold text-slate-900">@{cc.creators?.username}</div>
+                              <a
+                                href={getCreatorProfileUrl(cc.creators?.tiktok_uid, cc.creators?.link_account, cc.creators?.username)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="font-semibold text-blue-700 hover:underline inline-flex items-center gap-1"
+                              >
+                                @{cc.creators?.username}
+                                <ExternalLink className="w-3 h-3 text-slate-400" />
+                              </a>
                             </TableCell>
                             <TableCell className="align-top text-sm">
                               {formatAbbreviated(cc.followers, false)}
@@ -2205,12 +2426,30 @@ export default function PortalDashboardClient({ data, campaignId }: { data: any,
             <Card className="shadow-sm">
               <CardHeader className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <div>
-                  <CardTitle>Status Pengiriman Sampel</CardTitle>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CardTitle>Status Pengiriman Sampel</CardTitle>
+                    <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      {sampleWithResiCount} sudah ada resi
+                    </span>
+                    {sampleMissingResiCount > 0 && (
+                      <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
+                        {sampleMissingResiCount} belum ada resi
+                      </span>
+                    )}
+                  </div>
                   <p className="text-sm text-slate-500 mt-1">
                     Pantau resi dan status pengiriman produk ke kreator yang telah disetujui.
                   </p>
                 </div>
-                <div className="flex items-center gap-2 w-full sm:w-auto">
+                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() => setShowPasteResiModal(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded-md shadow-xs transition-colors cursor-pointer"
+                  >
+                    <ClipboardPaste className="w-4 h-4" />
+                    Paste Resi Excel
+                  </button>
                   <div className="relative w-full sm:w-48">
                     <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                     <input 
@@ -2847,7 +3086,7 @@ export default function PortalDashboardClient({ data, campaignId }: { data: any,
                                 <TableCell className="text-center font-medium text-slate-500">{videoPage * PAGE_SIZE + index + 1}</TableCell>
                                 <TableCell>
                                   <a 
-                                    href={`https://www.tiktok.com/@${creatorGroup.creator_username}`} 
+                                    href={getCreatorProfileUrl(creatorGroup.creator_tiktok_uid, null, creatorGroup.creator_username)} 
                                     target="_blank" 
                                     rel="noreferrer" 
                                     className="font-bold text-blue-600 hover:text-blue-800 hover:underline"
@@ -2860,7 +3099,14 @@ export default function PortalDashboardClient({ data, campaignId }: { data: any,
                                   {creatorGroup.total_videos} Video
                                 </TableCell>
                                 <TableCell className="text-right font-medium text-slate-700">{creatorGroup.total_views > 0 ? creatorGroup.total_views.toLocaleString() : '-'}</TableCell>
-                                <TableCell className="text-right font-medium text-slate-700">{creatorGroup.total_likes > 0 ? creatorGroup.total_likes.toLocaleString() : '-'}</TableCell>
+                                <TableCell className="text-right font-medium text-slate-700">
+                                  <div>{creatorGroup.total_likes > 0 ? creatorGroup.total_likes.toLocaleString() : '-'}</div>
+                                  {(creatorGroup.total_saves || 0) > 0 && (
+                                    <div className="text-[11px] text-amber-600 font-medium inline-flex items-center gap-0.5" title="Total Saves / Bookmark">
+                                      <Bookmark className="w-3 h-3" /> {Number(creatorGroup.total_saves).toLocaleString()}
+                                    </div>
+                                  )}
+                                </TableCell>
                                 <TableCell className="text-right font-bold text-green-700">
                                   Rp {creatorGroup.total_gmv.toLocaleString()}
                                 </TableCell>
@@ -2918,7 +3164,14 @@ export default function PortalDashboardClient({ data, campaignId }: { data: any,
                                                 )}
                                               </TableCell>
                                               <TableCell className="text-right font-medium text-slate-600">{v.views > 0 ? v.views.toLocaleString() : '-'}</TableCell>
-                                              <TableCell className="text-right font-medium text-slate-600">{v.likes > 0 ? v.likes.toLocaleString() : '-'}</TableCell>
+                                              <TableCell className="text-right font-medium text-slate-600">
+                                                <div>{v.likes > 0 ? v.likes.toLocaleString() : '-'}</div>
+                                                {(v.saves || 0) > 0 && (
+                                                  <div className="text-[11px] text-amber-600 inline-flex items-center gap-0.5" title="Saves / Bookmark">
+                                                    <Bookmark className="w-3 h-3" /> {Number(v.saves).toLocaleString()}
+                                                  </div>
+                                                )}
+                                              </TableCell>
                                               <TableCell className="text-right font-semibold text-green-700">Rp {(v.gmv || 0).toLocaleString()}</TableCell>
                                             </TableRow>
                                           ))}
@@ -2957,7 +3210,7 @@ export default function PortalDashboardClient({ data, campaignId }: { data: any,
                               <TableCell className="text-center font-medium text-slate-500">{videoPage * PAGE_SIZE + index + 1}</TableCell>
                               <TableCell>
                                 <a 
-                                  href={`https://www.tiktok.com/@${v.creator_username}`} 
+                                  href={getCreatorProfileUrl(v.creator_tiktok_uid, null, v.creator_username)} 
                                   target="_blank" 
                                   rel="noreferrer" 
                                   className="font-bold text-blue-600 hover:text-blue-800 hover:underline"
@@ -3179,6 +3432,102 @@ export default function PortalDashboardClient({ data, campaignId }: { data: any,
                 className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
               >
                 Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Paste Resi dari Excel (Batch Update Resi untuk Tim Brand) */}
+      {showPasteResiModal && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4"
+          onClick={() => setShowPasteResiModal(false)}
+        >
+          <div
+            className="w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden max-h-[88vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 bg-blue-50 border-b border-blue-100 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <ClipboardPaste className="w-4 h-4 text-blue-600" />
+                  Paste Resi Massal dari Excel
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Salin 2 atau 3 kolom dari Excel: <strong>Username</strong>, <strong>No. Resi</strong>, dan opsional <strong>Ekspedisi</strong>. Status otomatis diubah ke <em>Dikirim</em>.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPasteResiModal(false)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-white hover:text-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 overflow-y-auto">
+              <textarea
+                rows={6}
+                value={pasteResiText}
+                onChange={(e) => setPasteResiText(e.target.value)}
+                placeholder={"Contoh (copy langsung dari Excel):\n@username_a\tJP1234567890\tJ&T\nusername_b\tSPX987654321\tShopee Express"}
+                className="w-full font-mono text-xs p-3 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+              />
+
+              {parsedPasteResiRows.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-slate-700">
+                      Preview ({parsedPasteResiRows.length} baris)
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold">
+                        {parsedPasteResiRows.filter((r) => r.matched).length} cocok
+                      </span>
+                      {parsedPasteResiRows.filter((r) => !r.matched).length > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-red-50 text-red-700 font-semibold">
+                          {parsedPasteResiRows.filter((r) => !r.matched).length} tidak cocok / resi kosong
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100 text-xs">
+                    {parsedPasteResiRows.map((r) => (
+                      <div
+                        key={r.rowNum}
+                        className={`px-3 py-2 flex items-center justify-between gap-2 ${r.matched ? 'bg-white' : 'bg-red-50/50 text-red-700'}`}
+                      >
+                        <span className="font-semibold truncate">@{r.username || '-'}</span>
+                        <span className="font-mono text-slate-700 truncate">{r.resi || '(resi kosong)'}</span>
+                        <span className="text-slate-500 truncate">{r.ekspedisi || '-'}</span>
+                        <span className={`shrink-0 px-2 py-0.5 rounded text-[10px] font-bold ${r.matched ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700'}`}>
+                          {r.matched ? 'Cocok' : 'Skip'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPasteResiModal(false)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={isSavingPasteResi || parsedPasteResiRows.filter((r) => r.matched).length === 0}
+                onClick={handleSubmitPasteResi}
+                className="px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg flex items-center gap-1.5 cursor-pointer"
+              >
+                {isSavingPasteResi && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Simpan {parsedPasteResiRows.filter((r) => r.matched).length} Resi
               </button>
             </div>
           </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useMemo, useCallback, useRef } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useDatabaseStore } from "@/store/useDatabaseStore";
 import { CreatorAddress } from "@/types/database";
@@ -546,12 +547,12 @@ export default function AlamatPage() {
           <h3 className="font-semibold text-text text-[16px]">Data Alamat Pengiriman Sampel</h3>
           <div className="flex gap-[8px]">
             {hasAccess && (
-              <button
-                onClick={() => window.open(`/campaigns/${campaignId}/alamat/import`, '_blank')}
+              <Link
+                href={`/campaigns/${campaignId}/alamat/import`}
                 className="btn btn-primary flex items-center gap-[8px] !py-[6px] !text-[13px]"
               >
                 Import Massal
-              </button>
+              </Link>
             )}
             <button
               onClick={handleExport}
