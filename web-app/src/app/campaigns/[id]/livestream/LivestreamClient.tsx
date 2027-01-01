@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
+import Link from "next/link";
 import { useDatabaseStore } from "@/store/useDatabaseStore";
 import { Search, Radio, Loader2, ChevronLeft, ChevronRight, User, Calendar, Users, Eye, ShoppingCart, DollarSign, ChevronDown, ChevronUp, Clock } from 'lucide-react';
 import { useCampaignFilter } from "@/providers/CampaignFilterProvider";
@@ -288,6 +289,19 @@ export default function CampaignLiveStreamClient({
 
   return (
     <div className="space-y-6">
+      {/* Sub-Tab Switcher Terpadu: Performa Aktual | Jadwal Live */}
+      <div className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl">
+        <span className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-white text-blue-700 shadow-xs">
+          Performa Aktual Live
+        </span>
+        <Link
+          href={`/campaigns/${campaignId}/live`}
+          className="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-white/60 transition-colors"
+        >
+          Jadwal Live
+        </Link>
+      </div>
+
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-[20px] font-bold text-slate-800">Performa Live Stream</h2>

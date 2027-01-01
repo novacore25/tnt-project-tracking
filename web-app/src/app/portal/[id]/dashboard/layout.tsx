@@ -12,8 +12,8 @@ export default async function PortalDashboardLayout({ children, params }: { chil
   }
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <nav className="bg-white border-b border-slate-200 px-4 md:px-8 py-4 flex justify-between items-center sticky top-0 z-10 shadow-sm">
+    <div className="min-h-screen bg-slate-50 print:bg-white">
+      <nav className="bg-white border-b border-slate-200 px-4 md:px-8 py-4 flex justify-between items-center sticky top-0 z-10 shadow-sm print:hidden">
         <div className="font-bold text-slate-800 text-xl tracking-tight">TNT<span className="text-blue-600">.</span> Portal</div>
         <div className="flex items-center gap-4">
           <span className="text-sm text-slate-500 hidden md:inline-block">Masuk sebagai Klien Brand</span>

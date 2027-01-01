@@ -3,8 +3,9 @@
 import React, { useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
-import { TrendingUp, Video, Users, Package, Calendar, CheckCircle, CheckCircle2, XCircle, Activity, BarChart3, ChevronDown, ChevronUp, Search, ChevronLeft, ChevronRight, Filter, ArrowUp, ArrowDown, ArrowUpDown, Download, ShoppingCart, Loader2, Eye, ExternalLink, PlayCircle, FileText, X, Clock, Bookmark, ClipboardPaste } from "lucide-react";
+import { TrendingUp, Video, Users, Package, Calendar, CheckCircle, CheckCircle2, XCircle, Activity, BarChart3, ChevronDown, ChevronUp, Search, ChevronLeft, ChevronRight, Filter, ArrowUp, ArrowDown, ArrowUpDown, Download, ShoppingCart, Loader2, Eye, ExternalLink, PlayCircle, FileText, X, Clock, Bookmark, ClipboardPaste, Printer } from "lucide-react";
 import PortalTutorialModal from "./PortalTutorialModal";
+import PortalDailyTrendSection from "./PortalDailyTrendSection";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
 import { submitClientApproval, batchSubmitClientApproval, updateResiByClient, batchUpdateResiByClient, type BatchUpdateData, updateClientNotes } from "../actions/portalActions";
 import { sumNum } from "@/utils/computed";
@@ -1177,7 +1178,8 @@ export default function PortalDashboardClient({ data, campaignId }: { data: any,
   const paginatedFlatVideo = flatVideos.slice(videoPage * PAGE_SIZE, (videoPage + 1) * PAGE_SIZE);
 
   return (
-    <div className="w-full mx-auto p-4 md:p-8 space-y-8">
+    <div className="w-full mx-auto p-4 md:p-8 space-y-8 print:p-2 print:space-y-4">
+      <style>{`@media print { .portal-no-print { display: none !important; } body { background: #fff !important; } }`}</style>
       {/* Toast Notification */}
       {toastMessage && (
         <div className={`fixed bottom-6 right-6 px-4 py-3 rounded-lg shadow-[0_4px_20px_-4px_rgba(0,0,0,0.2)] text-white font-medium z-[100] flex items-center gap-3 animate-in slide-in-from-bottom-4 fade-in duration-300 ${toastMessage.type === 'success' ? 'bg-gradient-to-r from-emerald-500 to-green-600' : 'bg-gradient-to-r from-red-500 to-red-600'}`}>
@@ -1228,7 +1230,19 @@ export default function PortalDashboardClient({ data, campaignId }: { data: any,
               {campaign.status}
             </Badge>
           </div>
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3 portal-no-print">
+            <button
+              type="button"
+              onClick={() => {
+                if (activeTab !== 'performa') setActiveTab('performa');
+                setTimeout(() => window.print(), 120);
+              }}
+              className="flex items-center gap-2 px-3.5 py-2 bg-white border border-slate-200 text-slate-700 hover:text-indigo-700 hover:border-indigo-300 hover:bg-indigo-50/50 text-sm font-medium rounded-lg transition-all shadow-sm hover:shadow cursor-pointer"
+              title="Cetak atau simpan ringkasan eksekutif sebagai PDF"
+            >
+              <Printer className="w-4 h-4 text-indigo-600" />
+              Cetak / PDF
+            </button>
             <button
               onClick={() => setShowTutorial(true)}
               className="flex items-center gap-2 px-3.5 py-2 bg-white border border-slate-200 text-slate-700 hover:text-blue-600 hover:border-blue-300 hover:bg-blue-50/50 text-sm font-medium rounded-lg transition-all shadow-sm hover:shadow"
@@ -1249,7 +1263,7 @@ export default function PortalDashboardClient({ data, campaignId }: { data: any,
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex flex-wrap space-x-2 border-b border-slate-200">
+      <div className="flex flex-wrap space-x-2 border-b border-slate-200 portal-no-print">
         <button
           className={`py-3 px-4 md:px-6 text-sm font-medium border-b-2 transition-colors ${activeTab === 'performa' ? 'border-blue-500 text-blue-600' : 'border-transparent text-slate-500 hover:text-slate-700'}`}
           onClick={() => setActiveTab('performa')}
@@ -1303,6 +1317,21 @@ export default function PortalDashboardClient({ data, campaignId }: { data: any,
                 <p className="text-[13px] text-slate-500">Analitik pencapaian campaign secara <span className="font-bold text-green-600 border-b border-green-600">Real-Time</span>.</p>
               </div>
             </div>
+
+            {/* Ringkasan Eksekutif, Pacing & Grafik Tren Harian */}
+            <PortalDailyTrendSection
+              campaign={campaign}
+              dailyPerf={data.dailyPerf || []}
+              totalGmv={totalAllGmv}
+              totalOrganicGmv={totalOrganic}
+              totalAdsGmv={totalAdsGmv}
+              percentGmv={percentGmv}
+              totalVt={totalCampaignVideos}
+              percentVt={percentVideo}
+              totalViews={totalCampaignViews}
+              topSkuName={data.topSkus?.[0]?.nama_produk || null}
+              topCreatorUsername={data.top10Creators?.byGmv?.[0]?.username || null}
+            />
 
             {data.monthlyStats && data.monthlyStats.length > 0 && (
               <div className="mb-8">

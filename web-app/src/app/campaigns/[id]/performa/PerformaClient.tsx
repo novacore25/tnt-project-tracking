@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { exportToCSV } from "@/utils/exportCsv";
 import { normalizeKurs } from "@/utils/computed";
+import { aggregateAdsByLatestDate, computeCampaignCoreKpis } from "@/lib/campaignMetrics";
 import { parseTikTokCampaignIds, matchesCampaignTikTokRow } from "@/utils/campaignFilter";
 import { calculateWinningProducts } from "@/utils/winningProducts";
 import { doesVideoMatchConcept, resolveMasterConcept } from "@/utils/conceptMatching";
@@ -569,16 +570,6 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
         content_type: s.content_type
       }));
 
-      const latestAdsMap = new Map();
-      if (rawAdsData) {
-        for (const row of rawAdsData) {
-          const existing = latestAdsMap.get(row.ad_id);
-          if (!existing || new Date(row.tanggal) > new Date(existing.tanggal)) {
-            latestAdsMap.set(row.ad_id, row);
-          }
-        }
-      }
-      
       const creatorIdByUsername = new Map<string, number>();
       for (const cc of ccData) {
         const creator = Array.isArray(cc.creators) ? cc.creators[0] : cc.creators;
@@ -589,43 +580,17 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
         }
       }
 
-      const adsStatsByCreator: Record<number, { gmvAds: number, costAds: number, itemsSoldAds: number }> = {};
-      let globalAdsGmv = 0;
-      let globalAdsGmvUsd = 0;
-      let globalAdsSpend = 0;
-      let mappedAdsGmv = 0;
-      let unmappedAdsGmvVal = 0;
-      let unmappedAdsCostVal = 0;
-      let unmappedAdsItemsSoldVal = 0;
-
-      for (const ad of latestAdsMap.values()) {
-        const kurs = normalizeKurs(ad.kurs);
-        
-        const costUsd = Number(ad.cost_usd) || 0;
-        const grossRevenueUsd = Number(ad.gross_revenue_usd) || 0;
-        const purchases = Number(ad.purchases) || 0;
-
-        globalAdsGmv += grossRevenueUsd * kurs;
-        globalAdsGmvUsd += grossRevenueUsd;
-        globalAdsSpend += costUsd;
-
-        const uLower = String(ad.username || ad.creator_username || '').toLowerCase().trim();
-        const mappedCreatorId = Number(ad.creator_id) || (uLower ? creatorIdByUsername.get(uLower) : null);
-
-        if (mappedCreatorId) {
-          mappedAdsGmv += grossRevenueUsd * kurs;
-          if (!adsStatsByCreator[mappedCreatorId]) {
-            adsStatsByCreator[mappedCreatorId] = { gmvAds: 0, costAds: 0, itemsSoldAds: 0 };
-          }
-          adsStatsByCreator[mappedCreatorId].gmvAds += grossRevenueUsd * kurs;
-          adsStatsByCreator[mappedCreatorId].costAds += costUsd * kurs;
-          adsStatsByCreator[mappedCreatorId].itemsSoldAds += purchases;
-        } else {
-          unmappedAdsGmvVal += grossRevenueUsd * kurs;
-          unmappedAdsCostVal += costUsd * kurs;
-          unmappedAdsItemsSoldVal += purchases;
-        }
-      }
+      const {
+        latestAdsMap,
+        adsStatsByCreator,
+        globalAdsGmv,
+        globalAdsGmvUsd,
+        globalAdsSpendUsd: globalAdsSpend,
+        mappedAdsGmv,
+        unmappedAdsGmv: unmappedAdsGmvVal,
+        unmappedAdsCost: unmappedAdsCostVal,
+        unmappedAdsItemsSold: unmappedAdsItemsSoldVal,
+      } = aggregateAdsByLatestDate(rawAdsData, creatorIdByUsername);
 
       setInitialTotalAdsGmv(globalAdsGmv);
       setInitialTotalAdsGmvUsd(globalAdsGmvUsd);
@@ -1169,12 +1134,22 @@ export default function CampaignPerformaClient({ campaignId }: { campaignId: num
     c.approval === 'approved' && 
     ((Number(c.totalVt) || 0) > 0 || (Number(c.totalLive) || 0) > 0)
   ).length;
-  const inactiveApprovedCreatorsCount = Math.max(0, totalApprovedCreators - activeApprovedCreatorsCount);
-  const revenuePerActiveCreator = activeApprovedCreatorsCount > 0 ? Math.round(totalOrganic / activeApprovedCreatorsCount) : 0;
-  const revenuePerVideo = totalApprovedVideos > 0 ? Math.round(totalOrganic / totalApprovedVideos) : 0;
-  const likeER = totalCampaignViews > 0 ? Number(((totalCampaignLikes / totalCampaignViews) * 100).toFixed(2)) : 0;
-  const conversionRate = totalCampaignViews > 0 ? Number(((totalItemsSold / totalCampaignViews) * 100).toFixed(2)) : 0;
-  const salesToLikesRatio = totalCampaignLikes > 0 ? Number(((totalItemsSold / totalCampaignLikes) * 100).toFixed(2)) : 0;
+  const {
+    inactiveCreatorsCount: inactiveApprovedCreatorsCount,
+    revenuePerActiveCreator,
+    revenuePerVideo,
+    likeER,
+    conversionRate,
+    salesToLikesRatio,
+  } = computeCampaignCoreKpis({
+    organicGmv: totalOrganic,
+    totalViews: totalCampaignViews,
+    totalLikes: totalCampaignLikes,
+    totalItemsSold,
+    totalApprovedVt: totalApprovedVideos,
+    activeCreatorsCount: activeApprovedCreatorsCount,
+    approvedCreatorsCount: totalApprovedCreators,
+  });
 
   // Top 10 Creators
   const approvedCreatorsOnly = creatorStats.filter(c => (c.approval === 'approved' || c.approval === 'alternate') && c.id !== -1);

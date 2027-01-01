@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useDatabaseStore } from "@/store/useDatabaseStore";
 import { Calendar, Trash2, Plus, ArrowUp, ArrowDown, ArrowUpDown, CheckCircle2, XCircle, ChevronLeft, ChevronRight } from "lucide-react";
@@ -292,6 +293,18 @@ export default function LiveSchedulePage() {
 
   return (
     <div className="space-y-[24px] pb-[80px]">
+      {/* Sub-Tab Switcher Terpadu: Performa Aktual | Jadwal Live */}
+      <div className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl">
+        <Link
+          href={`/campaigns/${campaignId}/livestream`}
+          className="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-white/60 transition-colors"
+        >
+          Performa Aktual Live
+        </Link>
+        <span className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-white text-blue-700 shadow-xs">
+          Jadwal Live
+        </span>
+      </div>
 
       {/* ── Stats / Leaderboard Section ── */}
       {actualLives.length > 0 && (

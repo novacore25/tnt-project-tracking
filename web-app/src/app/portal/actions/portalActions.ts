@@ -4,6 +4,7 @@ import { db, sqlInList } from '@/db';
 import { sql } from 'drizzle-orm';
 import { cookies } from 'next/headers';
 import { normalizeKurs } from '@/utils/computed';
+import { aggregateAdsByLatestDate, aggregateAdsIncrementalByPeriod, computeCampaignCoreKpis, type DailyPerfPoint } from '@/lib/campaignMetrics';
 import { parseTikTokCampaignIds, matchesCampaignTikTokRow } from '@/utils/campaignFilter';
 import { calculateWinningProducts } from '@/utils/winningProducts';
 import { getConceptOptionValue, resolveMasterConcept } from '@/utils/conceptMatching';
@@ -316,8 +317,39 @@ export async function getPortalData(campaignId: number) {
     const revenuePerActiveCreator = activeCreatorsCount > 0 ? (calcOrganicGmv + globalAdsGmv) / activeCreatorsCount : 0;
     const revenuePerVideo = allApprovedVideoIds.size > 0 ? (calcOrganicGmv + globalAdsGmv) / allApprovedVideoIds.size : 0;
 
+    // Hitung tren harian & freshness untuk arsip
+    const archiveDailyMap = new Map<string, DailyPerfPoint>();
+    const ensureArchiveDay = (d: string) => {
+      if (!archiveDailyMap.has(d)) {
+        archiveDailyMap.set(d, { date: d, organicGmv: 0, adsGmv: 0, totalGmv: 0, itemsSold: 0, videos: 0, views: 0, likes: 0, liveSessions: 0 });
+      }
+      return archiveDailyMap.get(d)!;
+    };
+    let archiveMaxTs = 0;
+    for (const s of salesData) {
+      if (!s.tanggal) continue;
+      const ds = String(s.tanggal).substring(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(ds)) {
+        const day = ensureArchiveDay(ds);
+        day.organicGmv += Number(s.gmv) || 0;
+        day.itemsSold += Number(s.quantity) || 0;
+      }
+      const t = new Date(s.tanggal).getTime();
+      if (!isNaN(t) && t > archiveMaxTs) archiveMaxTs = t;
+    }
+    const archiveAdsInc = aggregateAdsIncrementalByPeriod(rawAdsData);
+    for (const [ds, adsIdr] of Object.entries(archiveAdsInc.byDate)) {
+      ensureArchiveDay(ds).adsGmv += adsIdr;
+    }
+    const archiveDailyPerf = Array.from(archiveDailyMap.values())
+      .map((d) => ({ ...d, totalGmv: d.organicGmv + d.adsGmv }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+    const archiveLastUpdatedAt = archiveMaxTs > 0 ? new Date(archiveMaxTs).toISOString() : null;
+
     return {
       authenticated: true,
+      lastUpdatedAt: archiveLastUpdatedAt,
+      totalSaves: 0,
       campaign: safeCampaign,
       summary: {
         organic_gmv: calcOrganicGmv,
@@ -333,7 +365,7 @@ export async function getPortalData(campaignId: number) {
         total_views: 0,
         total_likes: 0
       },
-      dailyPerf: [],
+      dailyPerf: archiveDailyPerf,
       ccData: enrichedCcData,
       samples: [],
       schedules: [],
@@ -933,71 +965,24 @@ export async function getPortalData(campaignId: number) {
     allPendingVideoIds.delete(id);
   }
 
-  // 4. Ads Aggregation (deduplicated by latest ad_id, matching internal PerformaClient)
-  const latestAdsMap = new Map<string, any>();
-  if (rawAdsData) {
-    for (const row of rawAdsData) {
-      const existing = latestAdsMap.get(row.ad_id);
-      if (!existing || new Date(row.tanggal) > new Date(existing.tanggal)) {
-        latestAdsMap.set(row.ad_id, row);
-      }
-    }
+  // 4. Ads Aggregation (single source of truth via lib/campaignMetrics.ts)
+  const creatorIdByUsername = new Map<string, number>();
+  for (const cc of rawCc) {
+    const u = (cc.username || '').toLowerCase().trim();
+    if (u && cc.creator_id) creatorIdByUsername.set(u, Number(cc.creator_id));
   }
+  const {
+    adsStatsByCreator,
+    globalAdsGmv,
+  } = aggregateAdsByLatestDate(rawAdsData, creatorIdByUsername);
 
-  const adsStatsByCreator: Record<number, { gmvAds: number; costAds: number; itemsSoldAds: number }> = {};
-  let globalAdsGmv = 0;
-  let globalAdsSpend = 0;
-
-  for (const ad of latestAdsMap.values()) {
-    const kurs = normalizeKurs(ad.kurs);
-
-    const grossRevenueUsd = Number(ad.gross_revenue_usd) || 0;
-    const costUsd = Number(ad.cost_usd) || 0;
-    const purchases = Number(ad.purchases) || 0;
-    const adGmvIdr = grossRevenueUsd * kurs;
-
-    globalAdsGmv += adGmvIdr;
-    globalAdsSpend += costUsd;
-
-    if (ad.creator_id) {
-      if (!adsStatsByCreator[ad.creator_id]) {
-        adsStatsByCreator[ad.creator_id] = { gmvAds: 0, costAds: 0, itemsSoldAds: 0 };
-      }
-      adsStatsByCreator[ad.creator_id].gmvAds += adGmvIdr;
-      adsStatsByCreator[ad.creator_id].costAds += costUsd * kurs;
-      adsStatsByCreator[ad.creator_id].itemsSoldAds += purchases;
+  // Delta GMV Ads inkremental per tanggal & bulan (identik dengan DailyClient.tsx)
+  const adsIncremental = aggregateAdsIncrementalByPeriod(rawAdsData);
+  for (const [monthStr, deltaIdr] of Object.entries(adsIncremental.byMonth)) {
+    if (!monthlyMap[monthStr]) {
+      monthlyMap[monthStr] = { gmvOrganic: 0, gmvAds: 0, videos: new Set(), videoCreators: new Set(), liveSessions: new Set() };
     }
-  }
-
-  // Hitung gmvAds per bulan menggunakan delta inkremental per ad_id
-  // (sama persis dengan logika internal di DailyClient.tsx:470-520)
-  if (rawAdsData && rawAdsData.length > 0) {
-    const sortedAds = [...rawAdsData].sort((a, b) => {
-      const ta = a.tanggal ? new Date(a.tanggal).getTime() : 0;
-      const tb = b.tanggal ? new Date(b.tanggal).getTime() : 0;
-      return ta - tb;
-    });
-
-    const previousAdValues: Record<string, number> = {};
-    for (const ad of sortedAds) {
-      if (!ad.tanggal || !ad.ad_id) continue;
-      const dateStr = String(ad.tanggal).substring(0, 10);
-      const currentGmv = Number(ad.gross_revenue_usd) || 0;
-      const prevGmv = previousAdValues[ad.ad_id] || 0;
-      const deltaUsd = currentGmv - prevGmv;
-
-      previousAdValues[ad.ad_id] = currentGmv;
-
-      if (deltaUsd > 0) {
-        const kurs = normalizeKurs(ad.kurs);
-        const deltaIdr = deltaUsd * kurs;
-        const monthStr = dateStr.substring(0, 7);
-        if (!monthlyMap[monthStr]) {
-          monthlyMap[monthStr] = { gmvOrganic: 0, gmvAds: 0, videos: new Set(), videoCreators: new Set(), liveSessions: new Set() };
-        }
-        monthlyMap[monthStr].gmvAds += deltaIdr;
-      }
-    }
+    monthlyMap[monthStr].gmvAds += deltaIdr;
   }
 
   // Group manual videos by campaign_creator_id
@@ -1235,16 +1220,25 @@ export async function getPortalData(campaignId: number) {
     c.approval === 'approved' && 
     ((Number(c.total_vt) || 0) > 0 || (Number(c.total_livestreams) || 0) > 0)
   );
-  const activeCreatorsCount = activeApprovedCreators.length;
-  const inactiveCreatorsCount = Math.max(0, approvedCreatorsCount - activeCreatorsCount);
-  const totalApprovedVtCount = allApprovedVideoIds.size;
-
-  const revenuePerActiveCreator = activeCreatorsCount > 0 ? Math.round(calcOrganicGmv / activeCreatorsCount) : 0;
-  const revenuePerVideo = totalApprovedVtCount > 0 ? Math.round(calcOrganicGmv / totalApprovedVtCount) : 0;
-  const averageViewsPerVideo = totalApprovedVtCount > 0 ? Math.round(calcTotalViews / totalApprovedVtCount) : 0;
-  const likeER = calcTotalViews > 0 ? Number(((calcTotalLikes / calcTotalViews) * 100).toFixed(2)) : 0;
-  const conversionRate = calcTotalViews > 0 ? Number(((totalItemsSold / calcTotalViews) * 100).toFixed(2)) : 0;
-  const salesToLikesRatio = calcTotalLikes > 0 ? Number(((totalItemsSold / calcTotalLikes) * 100).toFixed(2)) : 0;
+  const {
+    activeCreatorsCount,
+    inactiveCreatorsCount,
+    totalApprovedVtCount,
+    revenuePerActiveCreator,
+    revenuePerVideo,
+    averageViewsPerVideo,
+    likeER,
+    conversionRate,
+    salesToLikesRatio,
+  } = computeCampaignCoreKpis({
+    organicGmv: calcOrganicGmv,
+    totalViews: calcTotalViews,
+    totalLikes: calcTotalLikes,
+    totalItemsSold,
+    totalApprovedVt: allApprovedVideoIds.size,
+    activeCreatorsCount: activeApprovedCreators.length,
+    approvedCreatorsCount,
+  });
 
   // 10. Top 10 Creators Leaderboard (4 Pillars: GMV, Views, ER, Items Sold)
   const approvedPerfCreators = enrichedCcData
@@ -1415,6 +1409,53 @@ export async function getPortalData(campaignId: number) {
   const lastUpdatedAt = maxFreshnessTs > 0 ? new Date(maxFreshnessTs).toISOString() : null;
   const totalSaves = portalVideos.reduce((acc: number, g: any) => acc + (Number(g.total_saves) || 0), 0);
 
+  // Bangun seri performa harian nyata (dailyPerf) untuk grafik tren Portal Brand
+  const dailyPerfMap = new Map<string, DailyPerfPoint>();
+  const ensureDay = (d: string) => {
+    if (!dailyPerfMap.has(d)) {
+      dailyPerfMap.set(d, { date: d, organicGmv: 0, adsGmv: 0, totalGmv: 0, itemsSold: 0, videos: 0, views: 0, likes: 0, liveSessions: 0 });
+    }
+    return dailyPerfMap.get(d)!;
+  };
+  for (const s of salesData) {
+    if (!s.tanggal) continue;
+    const ds = String(s.tanggal).substring(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ds)) continue;
+    const day = ensureDay(ds);
+    day.organicGmv += Number(s.gmv) || 0;
+    day.itemsSold += Number(s.quantity) || 0;
+  }
+  for (const [ds, adsIdr] of Object.entries(adsIncremental.byDate)) {
+    ensureDay(ds).adsGmv += adsIdr;
+  }
+  const seenDailyVideoIds = new Set<string>();
+  for (const grp of portalVideos) {
+    for (const v of grp.videos || []) {
+      const key = String(v.content_uid || v.id || '');
+      if (key && seenDailyVideoIds.has(key)) continue;
+      if (key) seenDailyVideoIds.add(key);
+      const rawTime = v.post_time;
+      if (!rawTime) continue;
+      const dObj = new Date(rawTime);
+      if (isNaN(dObj.getTime())) continue;
+      const ds = new Date(dObj.getTime() + 7 * 60 * 60 * 1000).toISOString().substring(0, 10);
+      const day = ensureDay(ds);
+      day.videos += 1;
+      day.views += Number(v.views) || 0;
+      day.likes += Number(v.likes) || 0;
+    }
+  }
+  for (const lv of actualLives) {
+    if (!lv.start_time) continue;
+    const dObj = new Date(lv.start_time);
+    if (isNaN(dObj.getTime())) continue;
+    const ds = new Date(dObj.getTime() + 7 * 60 * 60 * 1000).toISOString().substring(0, 10);
+    ensureDay(ds).liveSessions += 1;
+  }
+  const dailyPerf: DailyPerfPoint[] = Array.from(dailyPerfMap.values())
+    .map((d) => ({ ...d, totalGmv: d.organicGmv + d.adsGmv }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+
   return {
     authenticated: true,
     lastUpdatedAt,
@@ -1434,7 +1475,7 @@ export async function getPortalData(campaignId: number) {
       total_views: calcTotalViews,
       total_likes: calcTotalLikes
     },
-    dailyPerf: [],
+    dailyPerf,
     ccData: enrichedCcData,
     samples: samplesData,
     schedules: schedulesData,
@@ -1666,10 +1707,7 @@ export async function updateClientNotes(campaignId: number, ccId: number, notes:
     }
 
     if (isArchive) {
-      await db.execute(sql`
-        UPDATE archive_campaign_creators SET notes_client = ${notes}
-        WHERE id = ${ccId} AND campaign_id = ${campaignId}
-      `);
+      return { success: false, error: 'Catatan klien tidak tersedia untuk campaign arsip.' };
     } else {
       await db.execute(sql`
         UPDATE campaign_creators SET notes_client = ${notes}

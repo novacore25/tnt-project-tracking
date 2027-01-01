@@ -8,8 +8,9 @@ import { Settings2 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/Dialog";
 import { CampaignFilterProvider, useCampaignFilter } from "@/providers/CampaignFilterProvider";
-import { Search, FileSpreadsheet } from "lucide-react";
+import { Search, FileSpreadsheet, Copy, Check } from "lucide-react";
 import { CampaignExcelSyncModal } from "@/components/campaign/CampaignExcelSyncModal";
+import { useFeedback } from "@/components/ui/FeedbackProvider";
 
 export default function CampaignLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -51,21 +52,42 @@ function CampaignLayoutInner({ children }: { children: React.ReactNode }) {
   const { appliedFilterType, setFilterType, appliedFilterUsernames, setFilterUsernames, setIsFilterModalOpen } = useCampaignFilter();
   
   const { campaigns, brands, updateCampaign, isLoading: storeLoading } = useDatabaseStore();
+  const { toast } = useFeedback();
+  const [copiedPortal, setCopiedPortal] = useState(false);
   const campaign = campaigns.find(c => c.id === campaignId);
   const brand = brands.find(b => b.id === campaign?.brand_id);
 
-  const tabs = [
-    { name: 'Konsep', href: `/campaigns/${campaignId}/concepts`, disabled: false },
-    { name: 'Listing & Seleksi', href: `/campaigns/${campaignId}/listing`, disabled: false },
-    { name: 'Video & VT', href: `/campaigns/${campaignId}/video`, disabled: false },
-    { name: 'Live Stream', href: `/campaigns/${campaignId}/livestream`, disabled: false },
-    { name: 'Performa', href: `/campaigns/${campaignId}/performa`, disabled: false },
-    { name: 'Harian (Daily)', href: `/campaigns/${campaignId}/daily`, disabled: false },
-    { name: 'Keuangan', href: `/campaigns/${campaignId}/keuangan`, disabled: false },
-    { name: 'Dokumen', href: `/campaigns/${campaignId}/dokumen`, disabled: false },
-    { name: 'Sampel & Alamat', href: `/campaigns/${campaignId}/alamat`, disabled: false },
-    { name: 'Jadwal Live', href: `/campaigns/${campaignId}/live`, disabled: false },
-    { name: 'Produk', href: `/campaigns/${campaignId}/sku`, disabled: false },
+  const tabGroups = [
+    {
+      group: 'Perencanaan',
+      items: [
+        { name: 'Konsep', href: `/campaigns/${campaignId}/concepts`, matchPaths: [`/campaigns/${campaignId}/concepts`] },
+        { name: 'Produk', href: `/campaigns/${campaignId}/sku`, matchPaths: [`/campaigns/${campaignId}/sku`] },
+      ],
+    },
+    {
+      group: 'Eksekusi',
+      items: [
+        { name: 'Listing & Seleksi', href: `/campaigns/${campaignId}/listing`, matchPaths: [`/campaigns/${campaignId}/listing`] },
+        { name: 'Video & VT', href: `/campaigns/${campaignId}/video`, matchPaths: [`/campaigns/${campaignId}/video`] },
+        { name: 'Livestream', href: `/campaigns/${campaignId}/livestream`, matchPaths: [`/campaigns/${campaignId}/livestream`, `/campaigns/${campaignId}/live`] },
+        { name: 'Sampel & Alamat', href: `/campaigns/${campaignId}/alamat`, matchPaths: [`/campaigns/${campaignId}/alamat`] },
+      ],
+    },
+    {
+      group: 'Evaluasi',
+      items: [
+        { name: 'Performa', href: `/campaigns/${campaignId}/performa`, matchPaths: [`/campaigns/${campaignId}/performa`] },
+        { name: 'Harian', href: `/campaigns/${campaignId}/daily`, matchPaths: [`/campaigns/${campaignId}/daily`] },
+      ],
+    },
+    {
+      group: 'Administrasi',
+      items: [
+        { name: 'Keuangan', href: `/campaigns/${campaignId}/keuangan`, matchPaths: [`/campaigns/${campaignId}/keuangan`] },
+        { name: 'Dokumen', href: `/campaigns/${campaignId}/dokumen`, matchPaths: [`/campaigns/${campaignId}/dokumen`] },
+      ],
+    },
   ];
 
   const portalLink = typeof window !== 'undefined' ? `${window.location.origin}/portal/${campaign?.id || campaignId}` : `/portal/${campaign?.id || campaignId}`;
@@ -364,6 +386,21 @@ function CampaignLayoutInner({ children }: { children: React.ReactNode }) {
               <span className="text-text-soft">PIN: </span>
               <span className="font-mono font-bold bg-white px-[8px] py-[4px] rounded border border-line">{campaign.pin || '1234'}</span>
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                const text = `Portal Campaign ${campaign.nama}\nLink: ${portalLink}\nPIN: ${campaign.pin || '1234'}`;
+                navigator.clipboard?.writeText(text);
+                setCopiedPortal(true);
+                toast.success('Link & PIN Portal berhasil disalin!');
+                setTimeout(() => setCopiedPortal(false), 2000);
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 rounded-md transition-colors cursor-pointer"
+              title="Salin Link & PIN Portal untuk dikirim ke Brand"
+            >
+              {copiedPortal ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedPortal ? 'Tersalin' : 'Salin'}
+            </button>
           </div>
         </div>
       </div>
@@ -399,34 +436,35 @@ function CampaignLayoutInner({ children }: { children: React.ReactNode }) {
          </div>
       )}
 
-      <div className="border-b border-line overflow-x-auto">
-        <nav className="-mb-px flex space-x-[32px] min-w-max">
-          {tabs.map((tab) => {
-            const isActive = pathname === tab.href;
-            return (
-              <Link
-                key={tab.name}
-                href={tab.disabled ? '#' : tab.href}
-                prefetch={true}
-                className={cn(
-                  "whitespace-nowrap py-[16px] px-[4px] border-b-[2px] font-semibold text-[14px] transition-colors",
-                  isActive
-                    ? "border-p300 text-p300"
-                    : tab.disabled
-                      ? "border-transparent text-[#cbd5e1] cursor-not-allowed"
-                      : "border-transparent text-text-soft hover:text-text hover:border-line"
-                )}
-                onClick={(e) => {
-                  if (tab.disabled) {
-                    e.preventDefault();
-                    alert('Tab ini akan tersedia pada Fase berikutnya.');
-                  }
-                }}
-              >
-                {tab.name} {tab.disabled && <span className="ml-[6px] text-[10px] bg-line text-text-mute px-[6px] py-[2px] rounded-full">Fase 2</span>}
-              </Link>
-            );
-          })}
+      <div className="sticky top-0 z-20 -mx-2 px-2 bg-bg/95 backdrop-blur-md border-b border-line overflow-x-auto">
+        <nav className="-mb-px flex items-center gap-1 min-w-max">
+          {tabGroups.map((cluster, clusterIdx) => (
+            <div key={cluster.group} className="flex items-center">
+              {clusterIdx > 0 && (
+                <div className="h-5 w-px bg-slate-200 mx-2.5 shrink-0" aria-hidden="true" />
+              )}
+              <div className="flex items-center gap-1">
+                {cluster.items.map((tab) => {
+                  const isActive = tab.matchPaths.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+                  return (
+                    <Link
+                      key={tab.name}
+                      href={tab.href}
+                      prefetch={true}
+                      className={cn(
+                        "whitespace-nowrap py-[14px] px-3 border-b-[2px] font-semibold text-[13.5px] transition-colors rounded-t-md",
+                        isActive
+                          ? "border-p300 text-p300 bg-blue-50/40"
+                          : "border-transparent text-text-soft hover:text-text hover:bg-slate-100/70"
+                      )}
+                    >
+                      {tab.name}
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </nav>
       </div>
 
