@@ -12,6 +12,8 @@ import { getPaymentBatchesRpc } from '@/lib/db-queries';
 // ==========================================
 
 export async function getPaymentBatches(campaignId?: number, status?: string) {
+  const denied = await requireUserOrError();
+  if (denied) return [];
   try {
     let whereConditions: any[] = [];
     if (campaignId) {
@@ -124,6 +126,8 @@ export async function getPaymentBatches(campaignId?: number, status?: string) {
 }
 
 export async function fetchPendingAdsTopUp() {
+  const denied = await requireUserOrError();
+  if (denied) return [];
   const rows = await db.execute(sql`
     SELECT 
       pi.*,
@@ -143,6 +147,8 @@ export async function fetchPendingAdsTopUp() {
 }
 
 export async function fetchCampaignCreatorMutations(campaignId: number) {
+  const denied = await requireUserOrError();
+  if (denied) return [];
   const rows = await db.execute(sql`
     SELECT 
       pi.*,
@@ -170,6 +176,8 @@ export async function fetchCampaignCreatorMutations(campaignId: number) {
 }
 
 export async function fetchUnpaidCreators(campaignId: number) {
+  const denied = await requireUserOrError();
+  if (denied) return [];
   try {
     const rows = await db.execute(sql`
       SELECT 
@@ -261,6 +269,8 @@ export async function fetchUnpaidCreators(campaignId: number) {
 }
 
 export async function fetchApprovedCreatorsForBatch(campaignId: number) {
+  const denied = await requireUserOrError();
+  if (denied) return [];
   try {
     const rows = await db.execute(sql`
       SELECT 
@@ -358,6 +368,8 @@ export async function fetchMutationsPaginated(
   endDate?: string,
   dateField: 'paid_at' | 'submitted_at' = 'paid_at'
 ) {
+  const denied = await requireUserOrError();
+  if (denied) return { data: [], count: 0 };
   const offset = (page - 1) * limit;
   const whereClause = buildMutationsWhereClause(month, search, paymentType, startDate, endDate, dateField);
 
@@ -386,6 +398,8 @@ export async function fetchMutationsExport(
   endDate?: string,
   dateField: 'paid_at' | 'submitted_at' = 'paid_at'
 ) {
+  const denied = await requireUserOrError();
+  if (denied) return [];
   const whereClause = buildMutationsWhereClause(month, search, paymentType, startDate, endDate, dateField);
 
   const rows = await db.execute(sql`
@@ -399,6 +413,8 @@ export async function fetchMutationsExport(
 }
 
 export async function getPaymentBatchDetail(batchId: number) {
+  const denied = await requireUserOrError();
+  if (denied) return null;
   try {
     const rows = await db.execute(sql`
       SELECT 
@@ -480,11 +496,15 @@ export async function getPaymentBatchDetail(batchId: number) {
 }
 
 export async function getCreatorBankAccounts(creatorId: number) {
+  const denied = await requireUserOrError();
+  if (denied) return [];
   const rows = await db.execute(sql`SELECT * FROM creator_bank_accounts WHERE creator_id = ${creatorId} ORDER BY is_primary DESC, id ASC`);
   return (rows as unknown as any[]) || [];
 }
 
 export async function getCreatorPicContacts(creatorId: number) {
+  const denied = await requireUserOrError();
+  if (denied) return [];
   try {
     const rows = await db.execute(sql`
       SELECT * FROM creator_pic_contacts 
@@ -498,6 +518,8 @@ export async function getCreatorPicContacts(creatorId: number) {
 }
 
 export async function getCreatorIdentities(creatorId: number) {
+  const denied = await requireUserOrError();
+  if (denied) return [];
   try {
     const rows = await db.execute(sql`
       SELECT * FROM creator_identities 
@@ -511,6 +533,8 @@ export async function getCreatorIdentities(creatorId: number) {
 }
 
 export async function getCreatorContracts(creatorId: number) {
+  const denied = await requireUserOrError();
+  if (denied) return [];
   try {
     const rows = await db.execute(sql`
       SELECT cc.*, c.nama as campaign_nama
@@ -526,6 +550,8 @@ export async function getCreatorContracts(creatorId: number) {
 }
 
 export async function getSenderAccounts() {
+  const denied = await requireUserOrError();
+  if (denied) return [];
   const rows = await db.execute(sql`SELECT * FROM sender_accounts ORDER BY id ASC`);
   return (rows as unknown as any[]) || [];
 }
@@ -535,6 +561,8 @@ export async function getSenderAccounts() {
 // ==========================================
 
 export async function createPaymentBatch(campaignId: number, batchLabel: string) {
+  const denied = await requireUserOrError();
+  if (denied) throw new Error(denied.message);
   const session = await auth();
   const userId = session?.user?.id;
   if (!userId) throw new Error('Not authenticated');
@@ -954,6 +982,8 @@ export async function deletePaymentItem(itemId: number) {
 }
 
 export async function deletePaymentBatch(batchId: number) {
+  const denied = await requireUserOrError();
+  if (denied) throw new Error(denied.message);
   const session = await auth();
   const userId = session?.user?.id;
   if (!userId) throw new Error('Not authenticated');
@@ -1069,6 +1099,8 @@ export async function resolveCreatorForMigration(username: string, campaignId: n
 }
 
 export async function importHistoricalBatch(campaignId: number, batchLabel: string, items: any[]) {
+  const denied = await requireUserOrError();
+  if (denied) throw new Error(denied.message);
   const session = await auth();
   const profileId = session?.user?.id;
   if (!profileId) throw new Error('Not authenticated');
@@ -1116,6 +1148,8 @@ export async function importHistoricalBatch(campaignId: number, batchLabel: stri
 // ==========================================
 
 export async function managerApproveItem(itemId: number) {
+  const denied = await requireUserOrError();
+  if (denied) throw new Error(denied.message);
   const session = await auth();
   const userId = session?.user?.id;
   await db.execute(sql`
@@ -1126,6 +1160,8 @@ export async function managerApproveItem(itemId: number) {
 }
 
 export async function managerRejectItem(itemId: number, reason: string) {
+  const denied = await requireUserOrError();
+  if (denied) throw new Error(denied.message);
   const session = await auth();
   const userId = session?.user?.id;
   await db.execute(sql`
@@ -1136,6 +1172,8 @@ export async function managerRejectItem(itemId: number, reason: string) {
 }
 
 export async function managerFinalizeReview(batchId: number) {
+  const denied = await requireUserOrError();
+  if (denied) throw new Error(denied.message);
   const session = await auth();
   const userId = session?.user?.id;
 
@@ -1158,6 +1196,8 @@ export async function managerFinalizeReview(batchId: number) {
 // ==========================================
 
 export async function executiveApproveItem1(itemId: number) {
+  const denied = await requireUserOrError();
+  if (denied) throw new Error(denied.message);
   const session = await auth();
   const userId = session?.user?.id;
   await db.execute(sql`
@@ -1168,6 +1208,8 @@ export async function executiveApproveItem1(itemId: number) {
 }
 
 export async function executiveRejectItem1(itemId: number, reason: string) {
+  const denied = await requireUserOrError();
+  if (denied) throw new Error(denied.message);
   const session = await auth();
   const userId = session?.user?.id;
   await db.execute(sql`
@@ -1178,6 +1220,8 @@ export async function executiveRejectItem1(itemId: number, reason: string) {
 }
 
 export async function executiveFinalizeReview1(batchId: number) {
+  const denied = await requireUserOrError();
+  if (denied) throw new Error(denied.message);
   const session = await auth();
   const userId = session?.user?.id;
 
@@ -1212,6 +1256,8 @@ export async function financeToggleItem(itemId: number, selected: boolean) {
 }
 
 export async function financeSubmitToExecutive(batchId: number) {
+  const denied = await requireUserOrError();
+  if (denied) throw new Error(denied.message);
   const session = await auth();
   const userId = session?.user?.id;
   await db.execute(sql`
@@ -1378,6 +1424,8 @@ export async function autoSplitUnpaidBatchItems(batchId: number) {
 }
 
 export async function financeMarkPaid(batchId: number, payload: { actualPaymentDate: string, buktiTransferUrl: string, senderAccountId: number }) {
+  const denied = await requireUserOrError();
+  if (denied) throw new Error(denied.message);
   const session = await auth();
   const userId = session?.user?.id;
 
@@ -1432,6 +1480,8 @@ export async function financeMarkPaid(batchId: number, payload: { actualPaymentD
 }
 
 export async function financeBulkMarkPaidItems(batchId: number, itemIds: number[], payload: { actualPaymentDate: string, buktiTransferUrl: string, senderAccountId: number }) {
+  const denied = await requireUserOrError();
+  if (denied) throw new Error(denied.message);
   const session = await auth();
   const userId = session?.user?.id;
 
@@ -1488,6 +1538,8 @@ export async function financeBulkMarkPaidItems(batchId: number, itemIds: number[
 // ==========================================
 
 export async function executiveApproveItem(itemId: number) {
+  const denied = await requireUserOrError();
+  if (denied) throw new Error(denied.message);
   const session = await auth();
   const userId = session?.user?.id;
   await db.execute(sql`
@@ -1498,6 +1550,8 @@ export async function executiveApproveItem(itemId: number) {
 }
 
 export async function executiveRejectItem(itemId: number, reason: string) {
+  const denied = await requireUserOrError();
+  if (denied) throw new Error(denied.message);
   const session = await auth();
   const userId = session?.user?.id;
   await db.execute(sql`
@@ -1508,6 +1562,8 @@ export async function executiveRejectItem(itemId: number, reason: string) {
 }
 
 export async function executiveFinalizeReview(batchId: number) {
+  const denied = await requireUserOrError();
+  if (denied) throw new Error(denied.message);
   const session = await auth();
   const userId = session?.user?.id;
 
@@ -1530,6 +1586,8 @@ export async function executiveFinalizeReview(batchId: number) {
 // ==========================================
 
 export async function getBudgetSummary() {
+  const denied = await requireUserOrError();
+  if (denied) return [];
   const rows = await db.execute(sql`SELECT * FROM public.vw_campaign_budget_summary ORDER BY campaign_nama ASC`);
   return (rows as unknown as any[]) || [];
 }
@@ -1600,6 +1658,8 @@ export async function bulkSyncBudgetRows(rows: Array<{ id: number, price?: numbe
 // ==========================================
 
 export async function fetchCommandCenterBatches() {
+  const denied = await requireUserOrError();
+  if (denied) return [];
   const allBatches = await getPaymentBatches();
   const actionStatuses = ['pending_manager', 'pending_executive_1', 'pending_finance', 'pending_executive', 'ready_to_pay'];
   return (allBatches || []).filter((b: any) => 
@@ -1611,6 +1671,8 @@ export async function fetchCommandCenterBatches() {
 }
 
 export async function bulkApproveManager(batchIds: number[]) {
+  const denied = await requireUserOrError();
+  if (denied) throw new Error(denied.message);
   if (!batchIds || batchIds.length === 0) return;
   const session = await auth();
   const userId = session?.user?.id;
@@ -1631,6 +1693,8 @@ export async function bulkApproveManager(batchIds: number[]) {
 }
 
 export async function bulkApproveExecutive1(batchIds: number[]) {
+  const denied = await requireUserOrError();
+  if (denied) throw new Error(denied.message);
   if (!batchIds || batchIds.length === 0) return;
   const session = await auth();
   const userId = session?.user?.id;
@@ -1665,6 +1729,8 @@ export async function bulkApproveExecutive1(batchIds: number[]) {
 }
 
 export async function bulkApproveExecutiveFinal(batchIds: number[]) {
+  const denied = await requireUserOrError();
+  if (denied) throw new Error(denied.message);
   if (!batchIds || batchIds.length === 0) return;
   const session = await auth();
   const userId = session?.user?.id;
@@ -1685,6 +1751,8 @@ export async function bulkApproveExecutiveFinal(batchIds: number[]) {
 }
 
 export async function bulkProcessFinanceReview(itemIds: number[], actionType: 'approve' | 'pending' | 'reject') {
+  const denied = await requireUserOrError();
+  if (denied) return { success: false, error: denied.message };
   if (!itemIds || itemIds.length === 0) return { success: false, error: 'No items provided' };
   const session = await auth();
   const userId = session?.user?.id;
@@ -1736,6 +1804,8 @@ export async function bulkProcessFinanceReview(itemIds: number[], actionType: 'a
 }
 
 export async function bulkMarkPaidFinance(itemIds: number[], payload: { actualPaymentDate: string, buktiTransferUrl: string, senderAccountId: number }) {
+  const denied = await requireUserOrError();
+  if (denied) throw new Error(denied.message);
   if (!itemIds || itemIds.length === 0) return;
   const session = await auth();
   const userId = session?.user?.id;
@@ -1785,6 +1855,8 @@ export async function bulkMarkPaidFinance(itemIds: number[], payload: { actualPa
 }
 
 export async function processBulkExecutive(itemIds: number[]) {
+  const denied = await requireUserOrError();
+  if (denied) throw new Error(denied.message);
   if (!itemIds || itemIds.length === 0) return;
   const session = await auth();
   const userId = session?.user?.id;
@@ -1847,6 +1919,8 @@ export async function processBulkExecutive(itemIds: number[]) {
 }
 
 export async function processBulkManagerItems(itemIds: number[]) {
+  const denied = await requireUserOrError();
+  if (denied) throw new Error(denied.message);
   if (!itemIds || itemIds.length === 0) return;
   const session = await auth();
   const userId = session?.user?.id;

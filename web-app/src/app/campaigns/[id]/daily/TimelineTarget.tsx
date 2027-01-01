@@ -747,7 +747,7 @@ export default function TimelineTarget({ campaign, dailyData }: TimelineTargetPr
                             <div className="flex flex-col gap-1">
                               <div className="flex items-end gap-1 leading-none">
                                 <span className="text-[18px] font-bold text-emerald-600">{Math.round(day.achievedCreator)}</span>
-                                <span className="text-[11px] font-bold text-emerald-600/50 mb-[2px]">/ {targetCreator > 0 ? Math.round(day.targetCreator) : '0'}</span>
+                                <span className="text-[11px] font-bold text-emerald-600/50 mb-[2px]">/ {targetCreator > 0 ? Math.round(day.targetApprovedCreator) : '0'}</span>
                               </div>
                               <div className="text-[9px] text-slate-400 font-medium tracking-wide">
                                 N {day.achievedApprovedNano} | Mi {day.achievedApprovedMicro} | Ma {day.achievedApprovedMacro} | Me {day.achievedApprovedMega}

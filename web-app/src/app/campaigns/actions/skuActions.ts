@@ -3,6 +3,7 @@
 import { db } from '@/db';
 import { sql } from 'drizzle-orm';
 import { syncUnmappedForProduct } from '@/lib/syncUnmapped';
+import { requireCampaignAccess } from '@/lib/guards';
 
 export type SkuInput = {
   nama_produk: string;
@@ -18,6 +19,7 @@ export type SkuInput = {
  */
 export async function getCampaignSkus(campaignId: number) {
   try {
+    await requireCampaignAccess(campaignId);
     const data = await db.execute(sql`
       SELECT * FROM skus WHERE campaign_id = ${campaignId} ORDER BY id ASC
     `) as any[];
@@ -36,6 +38,7 @@ export async function deleteSkuAction(skuId: number, campaignId: number) {
     if (!skuId || !campaignId) {
       return { success: false, error: "ID SKU atau Campaign tidak valid" };
     }
+    await requireCampaignAccess(campaignId);
 
     // 1. Unlink sales where sku_id = skuId
     await db.execute(sql`UPDATE sales SET sku_id = NULL WHERE sku_id = ${skuId}`).catch(() => {});
@@ -64,6 +67,7 @@ export async function deleteBatchSkusAction(skuIds: number[], campaignId: number
     if (!skuIds || skuIds.length === 0 || !campaignId) {
       return { success: false, error: "Tidak ada produk yang dipilih" };
     }
+    await requireCampaignAccess(campaignId);
 
     const idsSql = sql.join(skuIds.map(id => sql`${id}`), sql`, `);
 
@@ -91,6 +95,7 @@ export async function deleteBatchSkusAction(skuIds: number[], campaignId: number
  */
 export async function updateSkuAction(skuId: number, campaignId: number, payload: SkuInput) {
   try {
+    await requireCampaignAccess(campaignId);
     const trimmedProductId = (payload.product_id || '').trim();
     const trimmedNama = (payload.nama_produk || '').trim();
 
@@ -150,6 +155,7 @@ export async function saveBatchSkusAction(
     if (!campaignId) {
       return { success: false, error: "Campaign ID tidak valid" };
     }
+    await requireCampaignAccess(campaignId);
 
     // 1. Clean & validate rows
     const cleanedRows: Array<{
@@ -246,6 +252,7 @@ export async function saveBatchSkusAction(
 export async function syncCampaignUnmappedAction(campaignId: number) {
   try {
     if (!campaignId) return { success: false, error: "Campaign ID tidak valid" };
+    await requireCampaignAccess(campaignId);
     const skus = await db.execute(sql`
       SELECT id, product_id FROM skus WHERE campaign_id = ${campaignId}
     `) as any[];

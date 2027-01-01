@@ -408,10 +408,10 @@ export default function CampaignLiveStreamClient({
           <div className="ccard p-4 flex flex-wrap gap-4 items-center bg-white border border-slate-200 rounded-xl shadow-sm">
             {/* Toggle Switch Mode */}
             <div className="flex items-center bg-slate-100 p-1 rounded-lg border border-slate-200 mr-2">
-              <button onClick={() => setViewMode('creator')} className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-[13px] font-medium transition-all ${viewMode === 'creator' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
+              <button onClick={() => setViewMode('creator')} className="flex items-center gap-2 px-3 py-1.5 rounded-md text-[13px] font-medium transition-all bg-white text-blue-700 shadow-sm">
                 <User className="w-4 h-4" /> Per Kreator
               </button>
-              <button onClick={() => setViewMode('date')} className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-[13px] font-medium transition-all ${viewMode === 'date' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
+              <button onClick={() => setViewMode('date')} className="flex items-center gap-2 px-3 py-1.5 rounded-md text-[13px] font-medium transition-all text-slate-500 hover:text-slate-700">
                 <Calendar className="w-4 h-4" /> Per Tanggal
               </button>
             </div>
@@ -579,10 +579,10 @@ export default function CampaignLiveStreamClient({
           <div className="ccard p-4 flex flex-wrap gap-4 items-center bg-white border border-slate-200 rounded-xl shadow-sm">
             {/* Toggle Switch Mode */}
             <div className="flex items-center bg-slate-100 p-1 rounded-lg border border-slate-200 mr-2">
-              <button onClick={() => setViewMode('creator')} className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-[13px] font-medium transition-all ${viewMode === 'creator' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
+              <button onClick={() => setViewMode('creator')} className="flex items-center gap-2 px-3 py-1.5 rounded-md text-[13px] font-medium transition-all text-slate-500 hover:text-slate-700">
                 <User className="w-4 h-4" /> Per Kreator
               </button>
-              <button onClick={() => setViewMode('date')} className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-[13px] font-medium transition-all ${viewMode === 'date' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
+              <button onClick={() => setViewMode('date')} className="flex items-center gap-2 px-3 py-1.5 rounded-md text-[13px] font-medium transition-all bg-white text-blue-700 shadow-sm">
                 <Calendar className="w-4 h-4" /> Per Tanggal
               </button>
             </div>

@@ -211,6 +211,7 @@ export default function LiveSchedulePage() {
         const countB = live_schedules.filter(l => l.campaign_creator_id === b.id).length;
         return (countA - countB) * dir;
       }
+      return 0;
     });
 
   // ─── Pagination ──────────────────────────────────────────────────────────

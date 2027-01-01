@@ -50,7 +50,7 @@ function CampaignLayoutInner({ children }: { children: React.ReactNode }) {
   const campaignId = Number(id);
   const { appliedFilterType, setFilterType, appliedFilterUsernames, setFilterUsernames, setIsFilterModalOpen } = useCampaignFilter();
   
-  const { campaigns, brands, updateCampaign } = useDatabaseStore();
+  const { campaigns, brands, updateCampaign, isLoading: storeLoading } = useDatabaseStore();
   const campaign = campaigns.find(c => c.id === campaignId);
   const brand = brands.find(b => b.id === campaign?.brand_id);
 
@@ -80,6 +80,9 @@ function CampaignLayoutInner({ children }: { children: React.ReactNode }) {
     target_gmv: '',
     target_video: '',
     target_creator: '',
+    target_creator_nano: '',
+    target_creator_micro: '',
+    target_creator_macro: '',
     target_creator_mega: '',
     target_creator_live: '',
     target_creator_live_nano: '',
@@ -155,7 +158,18 @@ function CampaignLayoutInner({ children }: { children: React.ReactNode }) {
     setIsSettingsOpen(false);
   };
 
-  if (!campaign) return <div className="p-8">Campaign tidak ditemukan.</div>;
+  if (!campaign) {
+    if (storeLoading || campaigns.length === 0) {
+      return (
+        <div className="p-8 space-y-4 animate-pulse">
+          <div className="h-7 w-56 bg-slate-200 rounded-md" />
+          <div className="h-10 w-full bg-slate-100 rounded-lg" />
+          <div className="h-64 w-full bg-slate-100 rounded-xl" />
+        </div>
+      );
+    }
+    return <div className="p-8 text-slate-600 font-medium">Campaign tidak ditemukan.</div>;
+  }
 
   return (
     <div className="space-y-[32px]">

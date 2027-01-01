@@ -38,7 +38,8 @@ export async function loginPortal(campaignId: number, pin: string) {
   const cookieStore = await cookies();
   cookieStore.set(`portal_pin_${campaignId}`, pin, {
     httpOnly: true,
-    secure: false,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
     maxAge: 60 * 60 * 24 * 7,
     path: '/'
   });
@@ -50,6 +51,30 @@ export async function logoutPortal(campaignId: number) {
   const cookieStore = await cookies();
   cookieStore.delete(`portal_pin_${campaignId}`);
   return { success: true };
+}
+
+/**
+ * Cek autentikasi portal ringan (1 query) untuk layout.tsx
+ * agar tidak memanggil getPortalData() penuh dua kali per load.
+ */
+export async function checkPortalAuth(campaignId: number): Promise<boolean> {
+  if (!Number.isFinite(campaignId) || campaignId <= 0) return false;
+  const cookieStore = await cookies();
+  const pin = cookieStore.get(`portal_pin_${campaignId}`)?.value;
+  if (!pin) return false;
+
+  let [campaign] = await db.execute(sql`
+    SELECT pin FROM campaigns WHERE id = ${campaignId} LIMIT 1
+  `) as any[];
+
+  if (!campaign) {
+    const [archiveCamp] = await db.execute(sql`
+      SELECT pin FROM archive_campaigns WHERE id = ${campaignId} LIMIT 1
+    `) as any[];
+    if (archiveCamp) campaign = archiveCamp;
+  }
+
+  return Boolean(campaign && campaign.pin && campaign.pin === pin);
 }
 
 function extractTikTokUploadDate(videoId: string): string | null {
@@ -94,6 +119,9 @@ export async function getPortalData(campaignId: number) {
   }
 
   if (!campaign || campaign.pin !== pin) return { authenticated: false };
+
+  // Jangan pernah kirim `pin` atau `notes_pic` ke payload RSC / browser
+  const { pin: _pin, notes_pic: _notesPic, ...safeCampaign } = campaign;
 
   // ============================================================
   // CABANG KHUSUS CAMPAIGN ARSIP (THICK & THIN MEDIA)
@@ -286,7 +314,7 @@ export async function getPortalData(campaignId: number) {
 
     return {
       authenticated: true,
-      campaign,
+      campaign: safeCampaign,
       summary: {
         organic_gmv: calcOrganicGmv,
         total_views: 0,
@@ -1344,7 +1372,7 @@ export async function getPortalData(campaignId: number) {
 
   return {
     authenticated: true,
-    campaign,
+    campaign: safeCampaign,
     summary: {
       organic_gmv: calcOrganicGmv,
       total_views: calcTotalViews,
@@ -1514,16 +1542,19 @@ export async function batchUpdateResiByClient(campaignId: number, updates: Batch
   for (const update of updates) {
     const tanggalKirim = update.proses === 'Dikirim' ? new Date().toISOString() : null;
     await db.execute(sql`
-      UPDATE creator_addresses SET
-        resi = COALESCE(${update.resi ?? null}, resi),
-        proses = COALESCE(${update.proses ?? null}, proses),
-        tanggal_kirim = COALESCE(${tanggalKirim}, tanggal_kirim),
+      UPDATE creator_addresses AS ca SET
+        resi = COALESCE(${update.resi ?? null}, ca.resi),
+        proses = COALESCE(${update.proses ?? null}, ca.proses),
+        tanggal_kirim = COALESCE(${tanggalKirim}, ca.tanggal_kirim),
         resi_updated_at = NOW(),
         resi_updated_by = 'Brand',
-        produk_dikirim = COALESCE(${update.produk_dikirim ?? null}, produk_dikirim),
-        notes = CASE WHEN ${update.notes !== undefined} THEN ${update.notes ?? null} ELSE notes END,
-        ekspedisi = COALESCE(${update.ekspedisi ?? null}, ekspedisi)
-      WHERE id = ${update.addressId}
+        produk_dikirim = COALESCE(${update.produk_dikirim ?? null}, ca.produk_dikirim),
+        notes = CASE WHEN ${update.notes !== undefined} THEN ${update.notes ?? null} ELSE ca.notes END,
+        ekspedisi = COALESCE(${update.ekspedisi ?? null}, ca.ekspedisi)
+      FROM campaign_creators cc
+      WHERE ca.campaign_creator_id = cc.id
+        AND ca.id = ${update.addressId}
+        AND cc.campaign_id = ${campaignId}
     `);
   }
 
@@ -1532,8 +1563,25 @@ export async function batchUpdateResiByClient(campaignId: number, updates: Batch
 
 export async function updateClientNotes(campaignId: number, ccId: number, notes: string) {
   try {
-    const [archiveCamp] = await db.execute(sql`SELECT id FROM archive_campaigns WHERE id = ${campaignId} LIMIT 1`) as any[];
-    if (archiveCamp) {
+    const cookieStore = await cookies();
+    const pin = cookieStore.get(`portal_pin_${campaignId}`)?.value;
+    if (!pin) return { success: false, error: 'Not authenticated' };
+
+    let [campaign] = await db.execute(sql`SELECT id, pin FROM campaigns WHERE id = ${campaignId} LIMIT 1`) as any[];
+    let isArchive = false;
+    if (!campaign) {
+      const [archiveCamp] = await db.execute(sql`SELECT id, pin FROM archive_campaigns WHERE id = ${campaignId} LIMIT 1`) as any[];
+      if (archiveCamp) {
+        campaign = archiveCamp;
+        isArchive = true;
+      }
+    }
+
+    if (!campaign || !campaign.pin || campaign.pin !== pin) {
+      return { success: false, error: 'Unauthorized' };
+    }
+
+    if (isArchive) {
       await db.execute(sql`
         UPDATE archive_campaign_creators SET notes_client = ${notes}
         WHERE id = ${ccId} AND campaign_id = ${campaignId}
