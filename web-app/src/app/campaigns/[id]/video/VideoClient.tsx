@@ -18,6 +18,7 @@ import { AlertCircle, Link as LinkIcon, Save, Edit2, Loader2, ChevronDown, Chevr
 import { Dialog, DialogContent } from "@/components/ui/Dialog";
 import { useAuth } from "@/providers/AuthProvider";
 import { useCampaignFilter } from "@/providers/CampaignFilterProvider";
+import { useFeedback } from "@/components/ui/FeedbackProvider";
 import { getInternalVideoData } from "../../actions/videoActions";
 import {
   fetchCampaignConceptsAction,
@@ -36,6 +37,7 @@ import {
   pauseCampaignVideoAiSyncAction,
   recordHumanConceptOverrideAction,
   analyzeSingleVideoAiAction,
+  markVideosUnavailableAction,
 } from "@/app/actions/videoAiActions";
 import type { VideoAiInsightRow } from "@/lib/videoAiWorker";
 import { recordPublicMetricsSyncLogAction } from "@/app/actions/activityActions";
@@ -46,6 +48,38 @@ const extractGDriveId = (url: string) => {
   const match = url.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || url.match(/id=([a-zA-Z0-9_-]+)/);
   return match ? match[1] : null;
 };
+
+const KNOWN_FAKE_UID_PATTERNS = new Set([
+  '182736450918', '847295016384', '501827463920', '019283746501',
+  '392017465839', '492018374659', '384726150938', '940581726394',
+  '591827364501', '203847162539', '627384950162', '726193048572',
+  '263940518273', '049582736401', '738495016273', '928374650192',
+  '859173628495', '638190472851', '192047563829', '940571638492',
+]);
+
+function detectInvalidTikTokVideoId(rawVidId: string | null | undefined): string | null {
+  const clean = String(rawVidId || '').replace(/^video_/, '').trim();
+  if (!clean) return 'ID Video TikTok tidak ditemukan pada link';
+  if (!/^\d{15,22}$/.test(clean)) return `Format ID Video tidak valid (${clean.length} karakter)`;
+  if (clean.length >= 16 && KNOWN_FAKE_UID_PATTERNS.has(clean.slice(3, 15))) {
+    return 'ID Video terdeteksi pola angka palsu / tidak valid di TikTok';
+  }
+  try {
+    const tsMs = Number(BigInt(clean) >> BigInt(32)) * 1000;
+    const minTs = 1451606400000; // 2016-01-01
+    const maxTs = Date.now() + 2 * 24 * 60 * 60 * 1000;
+    if (tsMs > maxTs) {
+      const yr = new Date(tsMs).getUTCFullYear();
+      return `ID Video tidak valid (timestamp masa depan tahun ${yr})`;
+    }
+    if (tsMs < minTs) {
+      return 'ID Video tidak valid (timestamp di luar rentang TikTok)';
+    }
+  } catch {
+    return 'ID Video gagal diparsing';
+  }
+  return null;
+}
 
 /**
  * Resolusi metrik video dengan prioritas mutlak pada data resmi TikTok (`organic_videos`),
@@ -231,6 +265,7 @@ export default function CampaignVideoPage({
   const hasAccess = canEditCampaign(campaignId);
   const canManageRevisionNotes = isManager || isExecutive;
   const { isCreatorVisible } = useCampaignFilter();
+  const { toast, confirm } = useFeedback();
 
   const campaign = campaigns.find(c => c.id === campaignId);
 
@@ -353,6 +388,7 @@ export default function CampaignVideoPage({
   const [bulkMinimized, setBulkMinimized] = useState(false);
 
   const [isSyncingPublic, setIsSyncingPublic] = useState(false);
+  const [publicUnreachableMap, setPublicUnreachableMap] = useState<Record<number, string>>({});
   const [syncPublicProgress, setSyncPublicProgress] = useState({
     current: 0,
     total: 0,
@@ -428,7 +464,7 @@ export default function CampaignVideoPage({
   const [expandedGroups, setExpandedGroups] = useState<Set<number>>(new Set());
   const [clientPage, setClientPage] = useState(1);
   const [viewMode, setViewMode] = useState<'creator' | 'video' | 'draft' | 'date' | 'audit'>('creator');
-  const [auditFilterStatus, setAuditFilterStatus] = useState<'all' | 'connected' | 'unconnected' | 'pending' | 'anomali'>('all');
+  const [auditFilterStatus, setAuditFilterStatus] = useState<'all' | 'connected' | 'unconnected' | 'unopenable' | 'pending' | 'anomali'>('all');
   const [auditSearch, setAuditSearch] = useState('');
   const [auditPage, setAuditPage] = useState(0);
   const [copiedId, setCopiedId] = useState<number | null>(null);
@@ -2274,13 +2310,32 @@ export default function CampaignVideoPage({
       const inputDateWib = v.created_at ? new Date(new Date(v.created_at).getTime() + 7 * 3600 * 1000).toISOString().substring(0, 10) : null;
       const isNormalizedToInputDate = (isSnowflakeBeforeStart || isInvalidId) && Boolean(inputDateWib && (!campaignStartStr || inputDateWib >= campaignStartStr));
 
-      const isAnomali = !isNormalizedToInputDate && (isSnowflakeBeforeStart || isInvalidId);
+      const aiInsightAudit = v.id ? aiSyncStatus?.insightsByVideoId?.[Number(v.id)] : undefined;
+      const aiUnopenableReason = aiInsightAudit?.status === 'unavailable'
+        ? (aiInsightAudit.error_message || 'Video tidak ditemukan / tidak bisa dibuka saat Sync AI')
+        : null;
+      const publicUnopenableReason = v.id ? (publicUnreachableMap[Number(v.id)] || null) : null;
+      const invalidUidReason = !isConnected && !resolvedAudit.isPublicFallback
+        ? detectInvalidTikTokVideoId(rawVidId)
+        : null;
+      const unopenableReason = !isConnected && !resolvedAudit.isPublicFallback
+        ? (aiUnopenableReason || publicUnopenableReason || invalidUidReason)
+        : null;
+      const isLinkUnopenable = Boolean(unopenableReason);
 
-      // Diagnosa status koneksi TikTok & anomali
+      const isAnomali = !isLinkUnopenable && !isNormalizedToInputDate && (isSnowflakeBeforeStart || isInvalidId);
+
+      // Diagnosa status koneksi TikTok, link tidak bisa dibuka & anomali
       let diagnosa = '';
       let diagnosaType: 'success' | 'warning' | 'error' | 'info' = 'info';
 
-      if (isNormalizedToInputDate) {
+      if (isLinkUnopenable) {
+        const detailMsg = unopenableReason?.includes('Url parsing is failed')
+          ? 'Link tidak bisa dibuka di TikTok (URL tidak valid / video tidak ditemukan)'
+          : `Link tidak bisa dibuka di TikTok (${unopenableReason})`;
+        diagnosa = `❌ ${detailMsg}. Silakan cek kembali link atau hapus dari daftar video.`;
+        diagnosaType = 'error';
+      } else if (isNormalizedToInputDate) {
         diagnosa = `ℹ️ Tanggal upload TikTok (${uploadDateWib || 'format tidak standar'}) disesuaikan ke tanggal input PIC (${inputDateWib}) agar tetap terhitung.`;
         diagnosaType = 'info';
       } else if (isSnowflakeBeforeStart) {
@@ -2316,15 +2371,17 @@ export default function CampaignVideoPage({
         gmv,
         isConnected,
         isPublicFallback: resolvedAudit.isPublicFallback,
+        isLinkUnopenable,
+        unopenableReason,
         isAnomali,
-        isNormalizedToInputDate,
-        uploadDateWib: isNormalizedToInputDate ? inputDateWib : uploadDateWib,
+        isNormalizedToInputDate: isLinkUnopenable ? false : isNormalizedToInputDate,
+        uploadDateWib: isNormalizedToInputDate && !isLinkUnopenable ? inputDateWib : uploadDateWib,
         diagnosa,
         diagnosaType,
         extractedUid: cUid || parsedUid || '-'
       };
     });
-  }, [localVideos, initialVideos, listingData, initialListingData, campaign_creators, creators, campaign]);
+  }, [localVideos, initialVideos, listingData, initialListingData, campaign_creators, creators, campaign, aiSyncStatus, publicUnreachableMap]);
 
   const filteredAuditVideos = React.useMemo(() => {
     let list = historyVideos;
@@ -2333,6 +2390,8 @@ export default function CampaignVideoPage({
       list = list.filter(v => v.isConnected && !v.isAnomali);
     } else if (auditFilterStatus === 'unconnected') {
       list = list.filter(v => !v.isConnected && !v.isAnomali);
+    } else if (auditFilterStatus === 'unopenable') {
+      list = list.filter(v => v.isLinkUnopenable);
     } else if (auditFilterStatus === 'pending') {
       list = list.filter(v => v.approval.toLowerCase() !== 'approved' && !v.isAnomali);
     } else if (auditFilterStatus === 'anomali') {
@@ -2355,12 +2414,13 @@ export default function CampaignVideoPage({
 
   const auditSummaryStats = React.useMemo(() => {
     const total = historyVideos.length;
+    const unopenable = historyVideos.filter(v => v.isLinkUnopenable).length;
     const anomali = historyVideos.filter(v => v.isAnomali).length;
     const nonAnomali = historyVideos.filter(v => !v.isAnomali);
     const connected = nonAnomali.filter(v => v.isConnected).length;
     const unconnected = nonAnomali.filter(v => !v.isConnected).length;
     const pending = nonAnomali.filter(v => v.approval.toLowerCase() !== 'approved').length;
-    return { total, connected, unconnected, pending, anomali };
+    return { total, connected, unconnected, unopenable, pending, anomali };
   }, [historyVideos]);
 
   // Target sinkronisasi metrik publik untuk video yang BELUM terkoneksi data resmi TikTok (`organic_videos`)
@@ -2486,7 +2546,13 @@ export default function CampaignVideoPage({
       ? `Tarik views, likes, komen, share, durasi & tanggal post publik untuk ${targets.length} video yang belum punya metrik publik?\n\nVideo yang sudah terkoneksi TikTok resmi tidak akan diubah.`
       : `Perbarui metrik publik (views, likes, komen, share, durasi & tanggal post) untuk semua ${targets.length} video yang belum terkoneksi TikTok resmi?`;
 
-    if (!confirm(confirmMsg)) return;
+    const confirmed = await confirm({
+      title: 'Sync Metrik Publik TikTok',
+      message: confirmMsg,
+      confirmLabel: 'Mulai Sync',
+      cancelLabel: 'Batal',
+    });
+    if (!confirmed) return;
 
     const startedAt = formatWibTimeNow();
     syncStopRef.current = false;
@@ -2530,7 +2596,19 @@ export default function CampaignVideoPage({
       anchorProducts?: AnchorProductItem[] | null;
     };
     let pendingUpdates: PendingMetricUpdate[] = [];
+    let pendingUnavailable: Array<{ videoId: number; contentUid?: string | null; reason: string }> = [];
     const collectedVpsLogs: Array<{ id: string; timestamp?: string; status: string; username?: string; reason: string }> = [];
+
+    const flushPendingUnavailable = async () => {
+      if (pendingUnavailable.length === 0) return;
+      const batch = [...pendingUnavailable];
+      pendingUnavailable = [];
+      try {
+        await markVideosUnavailableAction(campaignId, batch);
+      } catch (err) {
+        console.warn('Gagal menandai video unavailable:', err);
+      }
+    };
 
     const appendSyncLogs = (entries: Array<{
       id: string;
@@ -2703,6 +2781,24 @@ export default function CampaignVideoPage({
             if (syncStopRef.current) return;
             const logId = `${target.videoDbId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
             const ts = formatWibTimeNow();
+            const invalidReason = detectInvalidTikTokVideoId(target.contentUid);
+            if (invalidReason) {
+              totalFailed += 1;
+              pendingUnavailable.push({ videoId: target.videoDbId, contentUid: target.contentUid, reason: invalidReason });
+              setPublicUnreachableMap(prev => ({ ...prev, [target.videoDbId]: invalidReason }));
+              chunkLogs.push({
+                id: logId,
+                timestamp: ts,
+                videoDbId: target.videoDbId,
+                username: target.username,
+                contentUid: target.contentUid,
+                linkUrl: target.linkUrl,
+                status: 'failed',
+                source: 'validator',
+                reason: `Link tidak bisa dibuka: ${invalidReason}`
+              });
+              return;
+            }
             try {
               const res = await fetch('/api/expand-tiktok', {
                 method: 'POST',
@@ -2715,9 +2811,14 @@ export default function CampaignVideoPage({
               }
               if (!res.ok || !data?.metrics) {
                 totalFailed += 1;
+                const isTransient = res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504 || Boolean(data?.rateLimited);
                 const reasonText = !res.ok
                   ? `HTTP ${res.status}: ${data?.error || 'Respons server gagal'}`
-                  : (data?.metricsError || data?.error || 'Metrik publik tidak ditemukan (kemungkinan video private/dihapus/ID tidak valid)');
+                  : (data?.metricsError || data?.error || 'Video tidak ditemukan / private / link tidak bisa dibuka');
+                if (!isTransient) {
+                  pendingUnavailable.push({ videoId: target.videoDbId, contentUid: target.contentUid, reason: reasonText });
+                  setPublicUnreachableMap(prev => ({ ...prev, [target.videoDbId]: reasonText }));
+                }
                 chunkLogs.push({
                   id: logId,
                   timestamp: ts,
@@ -2826,6 +2927,9 @@ export default function CampaignVideoPage({
         if (pendingUpdates.length > 0) {
           await flushPendingUpdates();
         }
+        if (pendingUnavailable.length >= 10) {
+          await flushPendingUnavailable();
+        }
 
         setSyncPublicProgress({
           current: processedSoFar,
@@ -2844,6 +2948,11 @@ export default function CampaignVideoPage({
       }
 
       await flushPendingUpdates();
+      await flushPendingUnavailable();
+      if (totalFailed > 0) {
+        loadAiSyncStatus();
+      }
+      toast.info(`Sync Metrik Publik selesai: ${totalUpdated} berhasil, ${totalFailed} tidak bisa dibuka/gagal.`);
     } finally {
       const stoppedEarly = syncStopRef.current;
       const finishedAt = formatWibTimeNow();
@@ -2957,7 +3066,12 @@ export default function CampaignVideoPage({
                     >
                       <History className="w-4 h-4" />
                       Riwayat & Audit Import
-                      {auditSummaryStats.anomali > 0 ? (
+                      {auditSummaryStats.unopenable > 0 ? (
+                        <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 ml-1 flex items-center gap-1" title={`${auditSummaryStats.unopenable} link video tidak bisa dibuka di TikTok`}>
+                          <AlertCircle className="w-3 h-3 text-rose-600 inline" />
+                          {auditSummaryStats.unopenable}
+                        </span>
+                      ) : auditSummaryStats.anomali > 0 ? (
                         <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 ml-1 flex items-center gap-1" title={`${auditSummaryStats.anomali} video di luar periode campaign`}>
                           <AlertTriangle className="w-3 h-3 text-amber-600 inline" />
                           {auditSummaryStats.anomali}
@@ -4664,7 +4778,7 @@ export default function CampaignVideoPage({
         ) : viewMode === 'audit' ? (
           <div className="space-y-6 pb-[24px]">
             {/* Summary Stat Cards */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
               <button 
                 onClick={() => { setAuditFilterStatus('all'); setAuditPage(0); }} 
                 className={`p-4 rounded-xl border text-left transition-all ${auditFilterStatus === 'all' ? 'bg-indigo-50/80 border-indigo-300 ring-2 ring-indigo-200' : 'bg-white border-slate-200 hover:bg-slate-50'}`}
@@ -4696,6 +4810,18 @@ export default function CampaignVideoPage({
                 </div>
                 <div className="text-2xl font-bold text-amber-800 mt-1">{auditSummaryStats.unconnected}</div>
                 <div className="text-[11px] text-amber-600 mt-0.5">Belum ada metrik / bisa dihapus</div>
+              </button>
+
+              <button 
+                onClick={() => { setAuditFilterStatus('unopenable'); setAuditPage(0); }} 
+                className={`p-4 rounded-xl border text-left transition-all ${auditFilterStatus === 'unopenable' ? 'bg-rose-50 border-rose-400 ring-2 ring-rose-200' : 'bg-white border-rose-200 hover:bg-rose-50/40'}`}
+              >
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-rose-700 uppercase tracking-wider">
+                  <AlertCircle className="w-3.5 h-3.5 text-rose-600" />
+                  Link Tdk Bisa Dibuka
+                </div>
+                <div className="text-2xl font-bold text-rose-800 mt-1">{auditSummaryStats.unopenable}</div>
+                <div className="text-[11px] text-rose-600 mt-0.5">Gagal dibuka / ID tidak valid</div>
               </button>
 
               <button 
@@ -4760,6 +4886,12 @@ export default function CampaignVideoPage({
                     className={`px-2.5 py-1 rounded-md transition-colors ${auditFilterStatus === 'unconnected' ? 'bg-white text-amber-700 shadow-xs font-semibold' : 'text-slate-600 hover:text-slate-900'}`}
                   >
                     Belum Konek ({auditSummaryStats.unconnected})
+                  </button>
+                  <button 
+                    onClick={() => { setAuditFilterStatus('unopenable'); setAuditPage(0); }} 
+                    className={`px-2.5 py-1 rounded-md transition-colors ${auditFilterStatus === 'unopenable' ? 'bg-white text-rose-700 shadow-xs font-semibold' : 'text-rose-600 hover:text-rose-800'}`}
+                  >
+                    Link Tdk Bisa Dibuka ({auditSummaryStats.unopenable})
                   </button>
                   <button 
                     onClick={() => { setAuditFilterStatus('pending'); setAuditPage(0); }} 
@@ -4930,7 +5062,12 @@ export default function CampaignVideoPage({
 
                             {/* Status Koneksi TikTok */}
                             <td className="p-3.5 align-top">
-                              {v.isAnomali ? (
+                              {v.isLinkUnopenable ? (
+                                <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-300 shadow-xs" title={v.unopenableReason || 'Link tidak bisa dibuka di TikTok'}>
+                                  <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                                  Link Tidak Bisa Dibuka ❌
+                                </div>
+                              ) : v.isAnomali ? (
                                 <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-300 shadow-xs">
                                   <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
                                   Di Luar Periode ❌

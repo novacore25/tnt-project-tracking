@@ -206,3 +206,46 @@ export async function analyzeSingleVideoAiAction(
     };
   }
 }
+
+/**
+ * Menandai daftar video yang link-nya tidak bisa dibuka / ID palsu saat Sync Metrik Publik
+ * ke `video_ai_insights` (`status = 'unavailable'`) agar persisten tampil di tab
+ * "Riwayat & Audit Import" tanpa menimpa video yang sudah berstatus `done`.
+ */
+export async function markVideosUnavailableAction(
+  campaignId: number,
+  items: Array<{ videoId: number; contentUid?: string | null; reason: string }>
+) {
+  await requireCampaignAccess(campaignId);
+  if (!Array.isArray(items) || items.length === 0) return { ok: true, count: 0 };
+
+  let saved = 0;
+  for (const item of items) {
+    const vid = Number(item.videoId);
+    if (!Number.isFinite(vid) || vid <= 0) continue;
+    const reason = String(item.reason || "Link tidak bisa dibuka di TikTok").slice(0, 500);
+    const uid = item.contentUid ? String(item.contentUid).trim() : null;
+
+    // Pastikan video memang milik campaign ini sebelum update
+    const owned = (await db.execute(sql`
+      SELECT v.id
+      FROM videos v
+      JOIN campaign_creators cc ON cc.id = v.campaign_creator_id
+      WHERE v.id = ${vid} AND cc.campaign_id = ${campaignId}
+      LIMIT 1
+    `)) as any[];
+    if (!owned[0]) continue;
+
+    await db.execute(sql`
+      INSERT INTO video_ai_insights (video_id, campaign_id, content_uid, status, error_message, updated_at)
+      VALUES (${vid}, ${campaignId}, ${uid}, 'unavailable', ${reason}, NOW())
+      ON CONFLICT (video_id) DO UPDATE SET
+        status = CASE WHEN video_ai_insights.status = 'done' THEN 'done' ELSE 'unavailable' END,
+        error_message = CASE WHEN video_ai_insights.status = 'done' THEN video_ai_insights.error_message ELSE EXCLUDED.error_message END,
+        updated_at = NOW()
+    `);
+    saved++;
+  }
+
+  return { ok: true, count: saved };
+}
