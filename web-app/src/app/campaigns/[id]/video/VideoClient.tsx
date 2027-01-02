@@ -464,7 +464,7 @@ export default function CampaignVideoPage({
   const [expandedGroups, setExpandedGroups] = useState<Set<number>>(new Set());
   const [clientPage, setClientPage] = useState(1);
   const [viewMode, setViewMode] = useState<'creator' | 'video' | 'draft' | 'date' | 'audit'>('creator');
-  const [auditFilterStatus, setAuditFilterStatus] = useState<'all' | 'connected' | 'unconnected' | 'unopenable' | 'pending' | 'anomali'>('all');
+  const [auditFilterStatus, setAuditFilterStatus] = useState<'all' | 'connected' | 'unconnected' | 'unopenable' | 'wrong_author' | 'pending' | 'anomali'>('all');
   const [auditSearch, setAuditSearch] = useState('');
   const [auditPage, setAuditPage] = useState(0);
   const [copiedId, setCopiedId] = useState<number | null>(null);
@@ -2325,7 +2325,24 @@ export default function CampaignVideoPage({
 
       const isAnomali = !isLinkUnopenable && !isNormalizedToInputDate && (isSnowflakeBeforeStart || isInvalidId);
 
-      // Diagnosa status koneksi TikTok, link tidak bisa dibuka & anomali
+      // Identifikasi pemilik asli video di TikTok (hasil Sync Metrik Publik / organic_videos / URL)
+      const scrapedAuthor = v.scraped_author_username ? String(v.scraped_author_username).replace(/^@/, '').trim() : '';
+      const scrapedAuthorUid = v.scraped_author_uid ? String(v.scraped_author_uid).trim() : '';
+      const organicAuthor = resolvedAudit.matchingStat?.creator_username ? String(resolvedAudit.matchingStat.creator_username).replace(/^@/, '').trim() : '';
+      const urlUserMatch = v.link_video ? String(v.link_video).match(/tiktok\.com\/@([^/?#]+)/i) : null;
+      const urlAuthor = urlUserMatch && urlUserMatch[1] && urlUserMatch[1] !== '_' ? urlUserMatch[1].trim() : '';
+
+      const verifiedAuthorUsername = scrapedAuthor || organicAuthor || null;
+      const slotUsernameLower = (username || '').replace(/^@/, '').trim().toLowerCase();
+      const isVerifiedAuthorMismatch = Boolean(
+        verifiedAuthorUsername && slotUsernameLower && verifiedAuthorUsername.toLowerCase() !== slotUsernameLower
+      );
+      const isUrlAuthorMismatch = Boolean(
+        !verifiedAuthorUsername && urlAuthor && slotUsernameLower && urlAuthor.toLowerCase() !== slotUsernameLower
+      );
+      const isAuthorMismatch = !isLinkUnopenable && (isVerifiedAuthorMismatch || isUrlAuthorMismatch);
+
+      // Diagnosa status koneksi TikTok, link tidak bisa dibuka, beda pemilik & anomali
       let diagnosa = '';
       let diagnosaType: 'success' | 'warning' | 'error' | 'info' = 'info';
 
@@ -2335,6 +2352,12 @@ export default function CampaignVideoPage({
           : `Link tidak bisa dibuka di TikTok (${unopenableReason})`;
         diagnosa = `❌ ${detailMsg}. Silakan cek kembali link atau hapus dari daftar video.`;
         diagnosaType = 'error';
+      } else if (isVerifiedAuthorMismatch) {
+        diagnosa = `⚠️ Video aslinya di TikTok milik @${verifiedAuthorUsername} (slot kreator di DB: @${username}). Cek apakah kreator ganti username atau salah tempel link milik orang lain.`;
+        diagnosaType = 'warning';
+      } else if (isUrlAuthorMismatch) {
+        diagnosa = `⚠️ Link tertulis milik @${urlAuthor} (beda dengan slot @${username}). Jalankan Sync Metrik Publik untuk memastikan pemilik asli video di TikTok.`;
+        diagnosaType = 'warning';
       } else if (isNormalizedToInputDate) {
         diagnosa = `ℹ️ Tanggal upload TikTok (${uploadDateWib || 'format tidak standar'}) disesuaikan ke tanggal input PIC (${inputDateWib}) agar tetap terhitung.`;
         diagnosaType = 'info';
@@ -2373,6 +2396,11 @@ export default function CampaignVideoPage({
         isPublicFallback: resolvedAudit.isPublicFallback,
         isLinkUnopenable,
         unopenableReason,
+        verifiedAuthorUsername,
+        verifiedAuthorUid: scrapedAuthorUid || null,
+        urlAuthorUsername: urlAuthor || null,
+        isAuthorMismatch,
+        isVerifiedAuthorMismatch,
         isAnomali,
         isNormalizedToInputDate: isLinkUnopenable ? false : isNormalizedToInputDate,
         uploadDateWib: isNormalizedToInputDate && !isLinkUnopenable ? inputDateWib : uploadDateWib,
@@ -2392,6 +2420,8 @@ export default function CampaignVideoPage({
       list = list.filter(v => !v.isConnected && !v.isAnomali);
     } else if (auditFilterStatus === 'unopenable') {
       list = list.filter(v => v.isLinkUnopenable);
+    } else if (auditFilterStatus === 'wrong_author') {
+      list = list.filter(v => v.isAuthorMismatch);
     } else if (auditFilterStatus === 'pending') {
       list = list.filter(v => v.approval.toLowerCase() !== 'approved' && !v.isAnomali);
     } else if (auditFilterStatus === 'anomali') {
@@ -2405,7 +2435,9 @@ export default function CampaignVideoPage({
         v.creatorName?.toLowerCase().includes(q) ||
         v.link_video?.toLowerCase().includes(q) ||
         String(v.extractedUid).includes(q) ||
-        String(v.picAssist).toLowerCase().includes(q)
+        String(v.picAssist).toLowerCase().includes(q) ||
+        String(v.verifiedAuthorUsername || '').toLowerCase().includes(q) ||
+        String(v.urlAuthorUsername || '').toLowerCase().includes(q)
       );
     }
 
@@ -2415,12 +2447,13 @@ export default function CampaignVideoPage({
   const auditSummaryStats = React.useMemo(() => {
     const total = historyVideos.length;
     const unopenable = historyVideos.filter(v => v.isLinkUnopenable).length;
+    const wrongAuthor = historyVideos.filter(v => v.isAuthorMismatch).length;
     const anomali = historyVideos.filter(v => v.isAnomali).length;
     const nonAnomali = historyVideos.filter(v => !v.isAnomali);
     const connected = nonAnomali.filter(v => v.isConnected).length;
     const unconnected = nonAnomali.filter(v => !v.isConnected).length;
     const pending = nonAnomali.filter(v => v.approval.toLowerCase() !== 'approved').length;
-    return { total, connected, unconnected, unopenable, pending, anomali };
+    return { total, connected, unconnected, unopenable, wrongAuthor, pending, anomali };
   }, [historyVideos]);
 
   // Target sinkronisasi metrik publik untuk video yang BELUM terkoneksi data resmi TikTok (`organic_videos`)
@@ -2717,6 +2750,8 @@ export default function CampaignVideoPage({
               scraped_collect_count: Math.max(Number(patch.scrapedCollectCount || 0), Number(v.scraped_collect_count || 0)),
               scraped_duration: patch.scrapedDuration ?? v.scraped_duration,
               scraped_post_time: patch.scrapedPostTime ?? v.scraped_post_time,
+              scraped_author_username: patch.authorUsername || v.scraped_author_username,
+              scraped_author_uid: patch.authorUid || v.scraped_author_uid,
               scraped_anchor_products: patch.anchorChecked ? (patch.anchorProducts ?? []) : v.scraped_anchor_products,
               scraped_anchor_checked_at: patch.anchorChecked ? nowIso : v.scraped_anchor_checked_at,
               scraped_at: nowIso
@@ -4893,6 +4928,14 @@ export default function CampaignVideoPage({
                   >
                     Link Tdk Bisa Dibuka ({auditSummaryStats.unopenable})
                   </button>
+                  {auditSummaryStats.wrongAuthor > 0 && (
+                    <button 
+                      onClick={() => { setAuditFilterStatus('wrong_author'); setAuditPage(0); }} 
+                      className={`px-2.5 py-1 rounded-md transition-colors ${auditFilterStatus === 'wrong_author' ? 'bg-white text-orange-700 shadow-xs font-semibold' : 'text-orange-600 hover:text-orange-800'}`}
+                    >
+                      Beda Pemilik ({auditSummaryStats.wrongAuthor})
+                    </button>
+                  )}
                   <button 
                     onClick={() => { setAuditFilterStatus('pending'); setAuditPage(0); }} 
                     className={`px-2.5 py-1 rounded-md transition-colors ${auditFilterStatus === 'pending' ? 'bg-white text-rose-700 shadow-xs font-semibold' : 'text-slate-600 hover:text-slate-900'}`}
@@ -5055,9 +5098,39 @@ export default function CampaignVideoPage({
                                   {copiedId === v.id ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                                 </button>
                               </div>
-                              <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-                                UID: {v.extractedUid}
+                              <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400 font-mono mt-0.5">
+                                <span>UID: {v.extractedUid}</span>
+                                {v.extractedUid && /^\d{15,22}$/.test(String(v.extractedUid)) && (
+                                  <a
+                                    href={`https://www.tiktok.com/@_/video/${v.extractedUid}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="font-sans text-[10px] text-indigo-600 hover:underline inline-flex items-center gap-0.5"
+                                    title="Buka video asli langsung via Video ID (fallback otomatis TikTok)"
+                                  >
+                                    <ExternalLink className="w-2.5 h-2.5" /> Video Asli
+                                  </a>
+                                )}
                               </div>
+                              {v.verifiedAuthorUsername ? (
+                                <div className="mt-1">
+                                  <a
+                                    href={v.verifiedAuthorUid ? `https://www.tiktok.com/share/user/${v.verifiedAuthorUid}` : `https://www.tiktok.com/@${v.verifiedAuthorUsername}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-colors hover:underline ${v.isVerifiedAuthorMismatch ? 'bg-orange-50 text-orange-800 border-orange-300' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`}
+                                    title={v.isVerifiedAuthorMismatch ? `Pemilik asli video di TikTok adalah @${v.verifiedAuthorUsername}, berbeda dengan slot @${v.creatorUsername}` : `Terverifikasi di TikTok milik @${v.verifiedAuthorUsername}`}
+                                  >
+                                    {v.isVerifiedAuthorMismatch ? `⚠️ Aslinya milik @${v.verifiedAuthorUsername}` : `✓ Pemilik TikTok: @${v.verifiedAuthorUsername}`}
+                                  </a>
+                                </div>
+                              ) : v.isAuthorMismatch && v.urlAuthorUsername ? (
+                                <div className="mt-1">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                    ⚠️ Link tertulis @{v.urlAuthorUsername} (beda slot)
+                                  </span>
+                                </div>
+                              ) : null}
                             </td>
 
                             {/* Status Koneksi TikTok */}

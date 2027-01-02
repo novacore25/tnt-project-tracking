@@ -1960,6 +1960,8 @@ export async function updateExistingVideosScrapedMetricsAction(
         const sCollect = Math.max(0, Math.round(Number(u.scrapedCollectCount) || 0));
         const sDuration = u.scrapedDuration ? String(u.scrapedDuration).trim() : null;
         const sPostTime = u.scrapedPostTime ? String(u.scrapedPostTime).trim() : null;
+        const sAuthorUsername = u.authorUsername ? String(u.authorUsername).replace(/^@/, '').trim() : null;
+        const sAuthorUid = u.authorUid && /^\d{10,25}$/.test(String(u.authorUid).trim()) ? String(u.authorUid).trim() : null;
         const hasAnchorCheck = Boolean(u.anchorChecked);
         const anchorJson = hasAnchorCheck
           ? JSON.stringify(
@@ -1981,6 +1983,8 @@ export async function updateExistingVideosScrapedMetricsAction(
             scraped_collect_count = GREATEST(${sCollect}, COALESCE(v.scraped_collect_count, 0)),
             scraped_duration = COALESCE(${sDuration}, v.scraped_duration),
             scraped_post_time = COALESCE(${sPostTime ? sql`${sPostTime}::timestamptz` : sql`NULL`}, v.scraped_post_time),
+            scraped_author_username = COALESCE(${sAuthorUsername}, v.scraped_author_username),
+            scraped_author_uid = COALESCE(${sAuthorUid}, v.scraped_author_uid),
             scraped_anchor_products = CASE WHEN ${hasAnchorCheck} THEN ${anchorJson}::jsonb ELSE v.scraped_anchor_products END,
             scraped_anchor_checked_at = CASE WHEN ${hasAnchorCheck} THEN NOW() ELSE v.scraped_anchor_checked_at END,
             scraped_at = NOW()
