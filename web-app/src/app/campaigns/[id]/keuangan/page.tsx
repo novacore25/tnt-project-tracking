@@ -212,14 +212,14 @@ function CampaignKeuanganContent() {
     try {
       const detail = await getPaymentBatchDetail(batchId);
       if (!detail) {
-        alert("Batch tidak ditemukan. Kemungkinan sudah dihapus.");
+        toast.error("Batch tidak ditemukan. Kemungkinan sudah dihapus.");
         fetchData(); // Refresh list
         return;
       }
       setSelectedBatch(detail);
       setViewState('detail');
     } catch (err: any) {
-      alert("Gagal memuat detail: " + err.message);
+      toast.error("Gagal memuat detail: " + err.message);
     }
   };
 

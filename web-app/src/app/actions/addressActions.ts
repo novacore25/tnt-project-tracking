@@ -129,25 +129,40 @@ export async function updateCampaignAddressAction(
 ) {
   const sets: any[] = [];
   if (data.nama_penerima !== undefined) sets.push(sql`nama_penerima = ${data.nama_penerima}`);
-  if (data.nomor_telepon !== undefined) sets.push(sql`nomor_telepon = ${data.nomor_telepon}`);
-  if (data.alamat_lengkap !== undefined) sets.push(sql`alamat_lengkap = ${data.alamat_lengkap}`);
-  if (data.nama_jalan !== undefined) sets.push(sql`nama_jalan = ${data.nama_jalan}`);
+  if (data.nama_jalan !== undefined) {
+    sets.push(sql`nama_jalan = ${data.nama_jalan}`);
+  } else if (data.alamat_lengkap !== undefined) {
+    sets.push(sql`nama_jalan = ${data.alamat_lengkap}`);
+  }
   if (data.provinsi !== undefined) sets.push(sql`provinsi = ${data.provinsi}`);
-  if (data.kabupaten_kota !== undefined) sets.push(sql`kabupaten_kota = ${data.kabupaten_kota}`);
-  if (data.kota !== undefined) sets.push(sql`kota = ${data.kota}`);
+  if (data.kabupaten_kota !== undefined) {
+    sets.push(sql`kabupaten_kota = ${data.kabupaten_kota}`);
+  } else if (data.kota !== undefined) {
+    sets.push(sql`kabupaten_kota = ${data.kota}`);
+  }
   if (data.kecamatan !== undefined) sets.push(sql`kecamatan = ${data.kecamatan}`);
   if (data.kelurahan !== undefined) sets.push(sql`kelurahan = ${data.kelurahan}`);
   if (data.kode_pos !== undefined) sets.push(sql`kode_pos = ${data.kode_pos}`);
   if (data.ekspedisi !== undefined) sets.push(sql`ekspedisi = ${data.ekspedisi}`);
-  if (data.nomor_resi !== undefined) sets.push(sql`nomor_resi = ${data.nomor_resi}`);
-  if (data.resi !== undefined) sets.push(sql`resi = ${data.resi}`);
+  if (data.resi !== undefined) {
+    sets.push(sql`resi = ${data.resi}`);
+  } else if (data.nomor_resi !== undefined) {
+    sets.push(sql`resi = ${data.nomor_resi}`);
+  }
   if (data.resi_updated_at !== undefined) sets.push(sql`resi_updated_at = ${data.resi_updated_at}`);
   if (data.resi_updated_by !== undefined) sets.push(sql`resi_updated_by = ${data.resi_updated_by}`);
   if (data.proses !== undefined) sets.push(sql`proses = ${data.proses}`);
   if (data.tanggal_kirim !== undefined) sets.push(sql`tanggal_kirim = ${data.tanggal_kirim}`);
-  if (data.sku_dikirim !== undefined) sets.push(sql`sku_dikirim = ${data.sku_dikirim}`);
-  if (data.notes !== undefined) sets.push(sql`notes = ${data.notes}`);
-  if (data.catatan !== undefined) sets.push(sql`catatan = ${data.catatan}`);
+  if (data.produk_dikirim !== undefined) {
+    sets.push(sql`produk_dikirim = ${data.produk_dikirim}`);
+  } else if (data.sku_dikirim !== undefined) {
+    sets.push(sql`produk_dikirim = ${data.sku_dikirim}`);
+  }
+  if (data.notes !== undefined) {
+    sets.push(sql`notes = ${data.notes}`);
+  } else if (data.catatan !== undefined) {
+    sets.push(sql`notes = ${data.catatan}`);
+  }
   if (data.is_cancel !== undefined) sets.push(sql`is_cancel = ${data.is_cancel}`);
 
   if (sets.length > 0) {
@@ -325,13 +340,11 @@ export async function syncMissingCampaignAddressesAction(campaignId: number) {
     if (alamatJalan || namaPenerima) {
       await db.execute(sql`
         INSERT INTO creator_addresses (
-          campaign_creator_id, nama_penerima, nomor_telepon, alamat_lengkap, nama_jalan,
+          campaign_creator_id, nama_penerima, nama_jalan,
           provinsi, kabupaten_kota, kecamatan, kelurahan, kode_pos, proses
         ) VALUES (
           ${cc.cc_id},
           ${namaPenerima},
-          ${book?.nomor_telepon || phone},
-          ${alamatJalan},
           ${alamatJalan},
           ${provinsi},
           ${kota},

@@ -1407,9 +1407,16 @@ export async function getPortalData(campaignId: number) {
   for (const mv of manualVideos) considerTs(mv.scraped_post_time || mv.created_at);
   for (const ad of rawAdsData) considerTs(ad.tanggal);
   const lastUpdatedAt = maxFreshnessTs > 0 ? new Date(maxFreshnessTs).toISOString() : null;
-  const totalSaves = portalVideos.reduce((acc: number, g: any) => acc + (Number(g.total_saves) || 0), 0);
+  const totalSaves = portalVideos.reduce((acc: number, g: any) => {
+    const rawU = (g.creator_username || '').toLowerCase().trim();
+    const u = aliasToPrimaryMap.get(rawU) || rawU;
+    if (!approvedUsernames.has(rawU) && !approvedUsernames.has(u)) return acc;
+    return acc + (Number(g.total_saves) || 0);
+  }, 0);
 
   // Bangun seri performa harian nyata (dailyPerf) untuk grafik tren Portal Brand
+  // WAJIB memakai filter `approvedUsernames` yang sama persis dengan `calcOrganicGmv` & `monthlyMap`
+  // agar jumlah GMV & VT grafik harian sinkron 100% dengan kartu KPI utama.
   const dailyPerfMap = new Map<string, DailyPerfPoint>();
   const ensureDay = (d: string) => {
     if (!dailyPerfMap.has(d)) {
@@ -1419,6 +1426,9 @@ export async function getPortalData(campaignId: number) {
   };
   for (const s of salesData) {
     if (!s.tanggal) continue;
+    const rawU = (s.creator_username || '').toLowerCase().trim();
+    const u = aliasToPrimaryMap.get(rawU) || rawU;
+    if (!approvedUsernames.has(rawU) && !approvedUsernames.has(u)) continue;
     const ds = String(s.tanggal).substring(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(ds)) continue;
     const day = ensureDay(ds);
@@ -1430,6 +1440,9 @@ export async function getPortalData(campaignId: number) {
   }
   const seenDailyVideoIds = new Set<string>();
   for (const grp of portalVideos) {
+    const rawGrpU = (grp.creator_username || '').toLowerCase().trim();
+    const grpU = aliasToPrimaryMap.get(rawGrpU) || rawGrpU;
+    if (!approvedUsernames.has(rawGrpU) && !approvedUsernames.has(grpU)) continue;
     for (const v of grp.videos || []) {
       const key = String(v.content_uid || v.id || '');
       if (key && seenDailyVideoIds.has(key)) continue;
@@ -1447,6 +1460,9 @@ export async function getPortalData(campaignId: number) {
   }
   for (const lv of actualLives) {
     if (!lv.start_time) continue;
+    const rawLvU = (lv.creator_username || '').toLowerCase().trim();
+    const lvU = aliasToPrimaryMap.get(rawLvU) || rawLvU;
+    if (!approvedUsernames.has(rawLvU) && !approvedUsernames.has(lvU)) continue;
     const dObj = new Date(lv.start_time);
     if (isNaN(dObj.getTime())) continue;
     const ds = new Date(dObj.getTime() + 7 * 60 * 60 * 1000).toISOString().substring(0, 10);

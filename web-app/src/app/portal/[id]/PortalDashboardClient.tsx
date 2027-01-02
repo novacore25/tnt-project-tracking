@@ -1206,7 +1206,7 @@ export default function PortalDashboardClient({ data, campaignId }: { data: any,
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">{campaign.nama}</h1>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-500 mt-1">
               <span>
-                Periode: {new Date(campaign.start_date).toLocaleDateString('id-ID')} - {new Date(campaign.end_date).toLocaleDateString('id-ID')}
+                Periode: {campaign.start_date ? new Date(campaign.start_date).toLocaleDateString('id-ID') : '-'} - {campaign.end_date ? new Date(campaign.end_date).toLocaleDateString('id-ID') : '-'}
               </span>
               {data.lastUpdatedAt && (
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
